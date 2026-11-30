@@ -2,7 +2,8 @@
 // Modo Evento: competição ao vivo de um questionário respondido pelo público com nome + empresa.
 //  - GET              lista os eventos (questionários em modo evento) visíveis ao usuário
 //  - GET ?id=...      dados do evento + placar calculado na hora (para o telão)
-//  - POST             cria o evento a partir das perguntas do CSV { title, questions }
+//  - POST             cria o evento a partir das perguntas do CSV { title, questions, mode?: 'SELF' | 'LIVE', questionSeconds? }
+//                     mode LIVE = partida conduzida pelo apresentador (Modo Ao Vivo), devolve o código da sala
 //  - PATCH            { id, action: 'finish' | 'reopen' } encerra (revela o vencedor) ou reabre
 //  - DELETE           { id } exclui um evento encerrado (perguntas e respostas juntas)
 
@@ -12,6 +13,8 @@ import { getAuthenticatedUser } from '@/lib/auth';
 import { canManageStandaloneQuiz, standaloneQuizVisibility } from '@/lib/quizAccess';
 import { ensureQuizEventModeColumn, isQuizInEventMode, setQuizEventMode } from '@/lib/quizEventMode';
 import { EVENT_POINTS_PER_CORRECT, buildEventLeaderboard } from '@/lib/competitionQuizLeague';
+import { DEFAULT_QUESTION_SECONDS, QUESTION_SECONDS_OPTIONS, liveQuestionProblem } from '@/lib/liveQuiz';
+import { LiveError, createLiveSession, liveSessionsFor } from '@/lib/liveQuizServer';
 
 export const dynamic = 'force-dynamic';
 const json = (error: string, status: number) => NextResponse.json({ success: false, error }, { status });
@@ -44,7 +47,9 @@ export async function GET(req: Request) {
         orderBy: { createdAt: 'desc' },
         select: { id: true, title: true, status: true, shareToken: true, createdAt: true, _count: { select: { questions: true, attempts: true } } }
       }) : [];
-      return NextResponse.json({ success: true, events: quizzes }, { headers: { 'Cache-Control': 'no-store' } });
+      const live = await liveSessionsFor(quizzes.map(q => q.id));
+      const events = quizzes.map(q => ({ ...q, live: live.get(q.id) || null }));
+      return NextResponse.json({ success: true, events }, { headers: { 'Cache-Control': 'no-store' } });
     }
 
     const { quiz, error } = await loadEvent(user, id);
@@ -94,13 +99,21 @@ export async function POST(req: Request) {
     (q.type === 'SINGLE_CHOICE' && q.options.filter((o: any) => o.correct).length !== 1)
   );
   if (invalid) return json('Há perguntas inválidas no arquivo. Revise o gabarito e as alternativas.', 400);
+  const live = body?.mode === 'LIVE';
+  const questionSeconds = live ? Number(body?.questionSeconds ?? DEFAULT_QUESTION_SECONDS) : 0;
+  if (live) {
+    if (!(QUESTION_SECONDS_OPTIONS as readonly number[]).includes(questionSeconds)) return json('Tempo por pergunta inválido.', 400);
+    const problem = questions.map((q: any, i: number) => liveQuestionProblem(q, i)).find(Boolean);
+    if (problem) return json(problem, 400);
+  }
   if (!(await ensureQuizEventModeColumn())) return json('Não foi possível preparar o banco para o modo evento.', 500);
 
   try {
     const now = new Date();
     const quiz = await prisma.quiz.create({
       data: {
-        creatorId: user.id, title, status: 'PUBLISHED', publishedAt: now, showRanking: false,
+        // No ao vivo o questionário não fica aberto pelo link comum: só se responde pela sala do apresentador.
+        creatorId: user.id, title, status: live ? 'DRAFT' : 'PUBLISHED', publishedAt: live ? null : now, showRanking: false,
         questions: {
           create: questions.map((q: any, position: number) => ({
             text: q.text.trim(), type: q.type, weight: 1, position,
@@ -112,8 +125,18 @@ export async function POST(req: Request) {
       select: { id: true, shareToken: true }
     });
     await setQuizEventMode(quiz.id, true);
+    if (live) {
+      try {
+        const session = await createLiveSession(quiz.id, user.id, questionSeconds);
+        return NextResponse.json({ success: true, event: { ...quiz, liveCode: session.code } }, { status: 201 });
+      } catch (err) {
+        await prisma.quiz.delete({ where: { id: quiz.id } }).catch(() => undefined);
+        throw err;
+      }
+    }
     return NextResponse.json({ success: true, event: quiz }, { status: 201 });
   } catch (err) {
+    if (err instanceof LiveError) return json(err.message, err.status);
     console.error('Erro ao criar evento:', err);
     return json('Não foi possível criar o evento.', 500);
   }

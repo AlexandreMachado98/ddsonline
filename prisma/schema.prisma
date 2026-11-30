@@ -172,6 +172,7 @@ model Quiz {
   closedAt      DateTime?
   questions     QuizQuestion[]
   attempts      QuizAttempt[]
+  liveSessions  LiveSession[]
 
   @@index([meetingId])
   @@index([creatorId])
@@ -688,4 +689,66 @@ model CollaboratorSettings {
   company           Company  @relation(fields: [companyId], references: [id], onDelete: Cascade)
   allowUnregistered Boolean  @default(true) // aceitar matrícula que não está no cadastro
   updatedAt         DateTime @updatedAt
+}
+
+// ---------------------------------------------------------------------------
+// Modo Ao Vivo: partida conduzida pelo apresentador, pergunta a pergunta, com cronômetro.
+// Tabelas também criadas automaticamente por lib/liveQuizSchema.ts (o deploy não roda migrações).
+
+model LiveSession {
+  id              String       @id @default(uuid())
+  quizId          String
+  quiz            Quiz         @relation(fields: [quizId], references: [id], onDelete: Cascade)
+  code            String       @unique // 6 dígitos para entrar sem QR Code
+  createdById     String?
+  phase           String       @default("LOBBY") // LOBBY | COUNTDOWN | QUESTION | REVEAL | LEADERBOARD | FINISHED
+  questionIndex   Int          @default(-1)
+  phaseStartedAt  DateTime     @default(now())
+  phaseEndsAt     DateTime?
+  questionSeconds Int          @default(20)
+  version         Int          @default(0) // trava otimista contra transição dupla
+  createdAt       DateTime     @default(now())
+  finishedAt      DateTime?
+  players         LivePlayer[]
+  answers         LiveAnswer[]
+
+  @@index([quizId])
+}
+
+model LivePlayer {
+  id            String       @id @default(uuid())
+  sessionId     String
+  session       LiveSession  @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+  name          String
+  company       String
+  playerKey     String // nome + empresa normalizados
+  secret        String // guardado no celular para reconectar
+  score         Int          @default(0)
+  correctCount  Int          @default(0)
+  streak        Int          @default(0)
+  correctTimeMs Int          @default(0)
+  removed       Boolean      @default(false)
+  joinedAt      DateTime     @default(now())
+  answers       LiveAnswer[]
+
+  @@unique([sessionId, playerKey])
+  @@index([sessionId, score])
+}
+
+model LiveAnswer {
+  id            String      @id @default(uuid())
+  sessionId     String
+  session       LiveSession @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+  playerId      String
+  player        LivePlayer  @relation(fields: [playerId], references: [id], onDelete: Cascade)
+  questionId    String
+  questionIndex Int
+  optionId      String
+  correct       Boolean
+  elapsedMs     Int
+  points        Int
+  createdAt     DateTime    @default(now())
+
+  @@unique([playerId, questionId])
+  @@index([sessionId, questionIndex])
 }
