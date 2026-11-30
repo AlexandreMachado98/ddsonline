@@ -3,15 +3,16 @@
 // Modo Evento: cria um questionário a partir de um CSV, exibe QR Code para o público
 // participar (apenas nome + empresa) e acompanha o placar ao vivo até revelar o grande vencedor.
 
-import React, { Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { Suspense, useCallback, useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { QRCodeSVG } from 'qrcode.react';
 import {
   ArrowLeft, CheckCircle2, Copy, Crown, Download, FileUp, Loader2, Maximize2, Minimize2,
-  PartyPopper, Play, QrCode, RotateCcw, Timer, Trophy, Users, X
+  PartyPopper, Play, QrCode, RotateCcw, Timer, Trash2, Trophy, Users, X
 } from 'lucide-react';
 import AppShell from '@/components/layout/AppShell';
+import EventPodium, { EVENT_KEYFRAMES, type PodiumEntry } from '@/components/EventPodium';
 import { decodeCsvBytes, parseEventCsv, type EventCsvQuestion } from '@/lib/eventCsv';
 
 type Standing = {
@@ -20,7 +21,9 @@ type Standing = {
   tiebreak: string | null; submittedAt: string | null;
 };
 type EventInfo = { id: string; title: string; status: string; shareToken: string; questionCount: number; createdAt: string; closedAt: string | null; pointsPerCorrect: number };
-type EventListItem = { id: string; title: string; status: string; shareToken: string; createdAt: string; _count: { questions: number; attempts: number } };
+type EventListItem = { id: string; title: string; status: string; shareToken: string; createdAt: string; _count: { questions: number; attempts: number }; live?: { code: string; phase: string; players: number } | null };
+type EventMode = 'SELF' | 'LIVE';
+const LIVE_SECONDS = [10, 20, 30, 60];
 
 const CSV_MODEL = 'Pergunta;Alternativa A;Alternativa B;Alternativa C;Alternativa D;Gabarito;Explicacao\n' +
   '"O que significa APR?";"Análise Preliminar de Risco";"Autorização de Produção Rotineira";"Avaliação de Ponto de Reunião";"Análise de Prazo de Retorno";A;"Ferramenta para identificar perigos antes da atividade."\n' +
@@ -62,6 +65,8 @@ function EventSetup() {
   const [fileName, setFileName] = useState('');
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
+  const [mode, setMode] = useState<EventMode>('LIVE');
+  const [questionSeconds, setQuestionSeconds] = useState(20);
   const [events, setEvents] = useState<EventListItem[]>([]);
   const [loadingEvents, setLoadingEvents] = useState(true);
 
@@ -92,6 +97,17 @@ function EventSetup() {
     } catch (e: any) { setError(e.message || 'Arquivo inválido.'); }
   };
 
+  const [deletingId, setDeletingId] = useState<string | null>(null);
+  const removeEvent = async (ev: EventListItem) => {
+    if (!window.confirm(`Excluir o evento "${ev.title}"?\n\nAs ${ev._count.questions} perguntas e as ${ev._count.attempts} respostas serão apagadas definitivamente. Essa ação não pode ser desfeita.`)) return;
+    setDeletingId(ev.id); setError('');
+    try {
+      await api('/api/eventos', { method: 'DELETE', body: JSON.stringify({ id: ev.id }) });
+      setEvents(list => list.filter(e => e.id !== ev.id));
+    } catch (e: any) { setError(e.message); }
+    finally { setDeletingId(null); }
+  };
+
   const downloadModel = () => {
     const blob = new Blob(['﻿' + CSV_MODEL], { type: 'text/csv;charset=utf-8' });
     const a = document.createElement('a');
@@ -104,8 +120,8 @@ function EventSetup() {
     if (!questions.length) { setError('Envie o arquivo com as perguntas.'); return; }
     setBusy(true); setError('');
     try {
-      const data = await api('/api/eventos', { method: 'POST', body: JSON.stringify({ title: title.trim(), questions }) });
-      router.push('/admin/evento?id=' + data.event.id);
+      const data = await api('/api/eventos', { method: 'POST', body: JSON.stringify({ title: title.trim(), questions, mode, questionSeconds }) });
+      router.push(data.event.liveCode ? '/admin/evento/ao-vivo?code=' + data.event.liveCode : '/admin/evento?id=' + data.event.id);
     } catch (e: any) { setError(e.message); setBusy(false); }
   };
 
@@ -114,19 +130,34 @@ function EventSetup() {
       <div className="space-y-6 max-w-5xl">
         <header className="rounded-2xl bg-gradient-to-br from-[#0F1F38] to-indigo-900 text-white px-5 py-6 sm:px-7">
           <div className="flex items-center gap-2 text-amber-300 text-xs font-black uppercase tracking-wider"><PartyPopper size={16}/> Modo Evento</div>
-          <h1 className="mt-2 text-2xl font-black">Competição ao vivo por questionário</h1>
-          <p className="mt-1 text-sm text-slate-300 max-w-2xl">Envie o CSV com as perguntas, projete o QR Code e acompanhe o placar em tempo real. O público responde informando só <b>nome</b> e <b>empresa</b> — sem matrícula, foto ou assinatura.</p>
-          <div className="mt-4 grid grid-cols-1 sm:grid-cols-3 gap-2 text-xs">
-            <div className="rounded-xl bg-white/10 px-3 py-2"><b className="text-amber-300">{10} pontos</b> por resposta certa</div>
-            <div className="rounded-xl bg-white/10 px-3 py-2">Empate: <b className="text-amber-300">menor tempo</b> vence</div>
-            <div className="rounded-xl bg-white/10 px-3 py-2">Vale a <b className="text-amber-300">1ª tentativa</b> de cada pessoa</div>
-          </div>
+          <h1 className="mt-2 text-2xl font-black">Competição por questionário no telão</h1>
+          <p className="mt-1 text-sm text-slate-300 max-w-2xl">Envie o CSV com as perguntas, projete o QR Code e acompanhe o placar. O público entra informando só <b>nome</b> e <b>empresa</b> — sem matrícula, foto ou assinatura.</p>
         </header>
 
         {error && <div role="alert" className="rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm font-semibold text-red-700">{error}</div>}
 
         <section className="rounded-2xl border border-slate-200 bg-white p-5 sm:p-6 shadow-sm space-y-5">
           <h2 className="font-black text-slate-900 text-lg">Criar evento</h2>
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-3" role="radiogroup" aria-label="Formato do evento">
+            {([
+              { value: 'LIVE', title: 'Ao vivo com apresentador', text: 'Você conduz pergunta a pergunta no telão, com cronômetro. Acerto vale de 500 a 1000 pontos: quanto mais rápido, mais pontos. Placar a cada pergunta.' },
+              { value: 'SELF', title: 'Cada um no seu ritmo', text: 'Cada pessoa responde o questionário inteiro sozinha. 10 pontos por acerto; empate decidido pelo menor tempo. Placar atualiza conforme as pessoas terminam.' }
+            ] as const).map(opt => (
+              <button key={opt.value} type="button" role="radio" aria-checked={mode === opt.value} onClick={() => setMode(opt.value)}
+                className={`text-left rounded-xl border-2 p-4 transition ${mode === opt.value ? 'border-indigo-500 bg-indigo-50' : 'border-slate-200 bg-white hover:border-slate-300'}`}>
+                <span className={`flex items-center gap-2 font-extrabold text-sm ${mode === opt.value ? 'text-indigo-800' : 'text-slate-800'}`}>{opt.value === 'LIVE' ? <Timer size={17}/> : <Users size={17}/>}{opt.title}</span>
+                <span className="block text-xs text-slate-500 mt-1">{opt.text}</span>
+              </button>
+            ))}
+          </div>
+          {mode === 'LIVE' && <div>
+            <p className="text-xs font-bold text-slate-700 mb-1.5">Tempo para responder cada pergunta</p>
+            <div className="flex flex-wrap gap-2">{LIVE_SECONDS.map(sec => (
+              <button key={sec} type="button" onClick={() => setQuestionSeconds(sec)} aria-pressed={questionSeconds === sec}
+                className={`rounded-lg border px-4 py-2 text-sm font-extrabold ${questionSeconds === sec ? 'border-indigo-600 bg-indigo-600 text-white' : 'border-slate-300 bg-white text-slate-700'}`}>{sec} s</button>
+            ))}</div>
+            <p className="mt-1.5 text-[11px] text-slate-500">No modo ao vivo cada pergunta precisa ter exatamente uma resposta correta (até 6 alternativas).</p>
+          </div>}
           <label className="block text-xs font-bold text-slate-700">Nome do evento
             <input value={title} maxLength={150} onChange={e => setTitle(e.target.value)} placeholder="Ex.: Quiz SIPAT 2026 — Segurança em Primeiro Lugar" className="mt-1 w-full rounded-xl border border-slate-300 px-3 py-3 text-sm font-medium outline-none focus:border-indigo-500"/>
           </label>
@@ -141,7 +172,7 @@ function EventSetup() {
           </div>
 
           {questions.length > 0 && <div className="rounded-xl border border-emerald-200 bg-emerald-50/50 p-4">
-            <p className="text-sm font-extrabold text-emerald-800 flex items-center gap-2"><CheckCircle2 size={16}/> {questions.length} pergunta(s) prontas · até {questions.length * 10} pontos por pessoa</p>
+            <p className="text-sm font-extrabold text-emerald-800 flex items-center gap-2"><CheckCircle2 size={16}/> {questions.length} pergunta(s) prontas · até {questions.length * (mode === 'LIVE' ? 1000 : 10)} pontos por pessoa</p>
             <ol className="mt-3 space-y-2 max-h-72 overflow-y-auto pr-1">
               {questions.map((q, i) => <li key={i} className="rounded-lg bg-white border border-slate-200 px-3 py-2 text-sm">
                 <p className="font-bold text-slate-800">{i + 1}. {q.text}</p>
@@ -152,7 +183,7 @@ function EventSetup() {
 
           <div className="flex justify-end">
             <button type="button" disabled={busy || !questions.length} onClick={create} className="rounded-xl bg-indigo-600 hover:bg-indigo-700 disabled:opacity-50 px-5 py-3 text-sm font-black text-white inline-flex items-center gap-2">
-              {busy ? <Loader2 size={16} className="animate-spin"/> : <Play size={16}/>} Criar evento e abrir telão
+              {busy ? <Loader2 size={16} className="animate-spin"/> : <Play size={16}/>} {mode === 'LIVE' ? 'Criar sala ao vivo e abrir telão' : 'Criar evento e abrir telão'}
             </button>
           </div>
         </section>
@@ -163,10 +194,17 @@ function EventSetup() {
             <ul className="divide-y divide-slate-100">{events.map(ev => <li key={ev.id} className="py-3 flex flex-wrap items-center gap-3">
               <div className="flex-1 min-w-[200px]">
                 <p className="font-bold text-slate-800">{ev.title}</p>
-                <p className="text-xs text-slate-500">{new Date(ev.createdAt).toLocaleString('pt-BR')} · {ev._count.questions} perguntas · {ev._count.attempts} respostas</p>
+                <p className="text-xs text-slate-500">{new Date(ev.createdAt).toLocaleString('pt-BR')} · {ev._count.questions} perguntas · {ev.live ? `${ev.live.players} participantes` : `${ev._count.attempts} respostas`}</p>
               </div>
-              <span className={`rounded-full px-2.5 py-1 text-[10px] font-black uppercase ${ev.status === 'PUBLISHED' ? 'bg-emerald-100 text-emerald-700' : 'bg-slate-200 text-slate-600'}`}>{ev.status === 'PUBLISHED' ? 'Ao vivo' : 'Encerrado'}</span>
-              <Link href={'/admin/evento?id=' + ev.id} className="rounded-lg bg-slate-900 px-3 py-2 text-xs font-extrabold text-white">{ev.status === 'PUBLISHED' ? 'Abrir telão' : 'Ver resultado'}</Link>
+              {ev.live ? <>
+                <span className="rounded-full bg-indigo-100 px-2.5 py-1 text-[10px] font-black uppercase text-indigo-700">Ao vivo · sala {ev.live.code}</span>
+                <span className={`rounded-full px-2.5 py-1 text-[10px] font-black uppercase ${ev.live.phase === 'FINISHED' ? 'bg-slate-200 text-slate-600' : ev.live.phase === 'LOBBY' ? 'bg-amber-100 text-amber-700' : 'bg-emerald-100 text-emerald-700'}`}>{ev.live.phase === 'FINISHED' ? 'Encerrado' : ev.live.phase === 'LOBBY' ? 'Sala de espera' : 'Em andamento'}</span>
+                <Link href={'/admin/evento/ao-vivo?code=' + ev.live.code} className="rounded-lg bg-slate-900 px-3 py-2 text-xs font-extrabold text-white">{ev.live.phase === 'FINISHED' ? 'Ver resultado' : 'Abrir telão'}</Link>
+              </> : <>
+                <span className={`rounded-full px-2.5 py-1 text-[10px] font-black uppercase ${ev.status === 'PUBLISHED' ? 'bg-emerald-100 text-emerald-700' : 'bg-slate-200 text-slate-600'}`}>{ev.status === 'PUBLISHED' ? 'Ao vivo' : 'Encerrado'}</span>
+                <Link href={'/admin/evento?id=' + ev.id} className="rounded-lg bg-slate-900 px-3 py-2 text-xs font-extrabold text-white">{ev.status === 'PUBLISHED' ? 'Abrir telão' : 'Ver resultado'}</Link>
+              </>}
+              {(ev.live ? ev.live.phase === 'FINISHED' : ev.status !== 'PUBLISHED') && <button type="button" disabled={deletingId === ev.id} onClick={() => removeEvent(ev)} className="rounded-lg border border-red-200 px-2.5 py-2 text-xs font-bold text-red-600 hover:bg-red-50 inline-flex items-center gap-1.5 disabled:opacity-50" title="Excluir evento encerrado">{deletingId === ev.id ? <Loader2 size={13} className="animate-spin"/> : <Trash2 size={13}/>} Excluir</button>}
             </li>)}</ul>}
         </section>
       </div>
@@ -270,6 +308,13 @@ function LiveScreen({ id }: { id: string }) {
     try { await api('/api/eventos', { method: 'PATCH', body: JSON.stringify({ id, action: 'reopen' }) }); setShowFinal(false); await load(); }
     catch (e: any) { setError(e.message); } finally { setBusy(false); }
   };
+  const router = useRouter();
+  const removeEvent = async () => {
+    if (!event || !window.confirm(`Excluir o evento "${event.title}"?\n\nTodas as perguntas e as ${board.length} respostas serão apagadas definitivamente. Essa ação não pode ser desfeita.`)) return;
+    setBusy(true);
+    try { await api('/api/eventos', { method: 'DELETE', body: JSON.stringify({ id }) }); router.push('/admin/evento'); }
+    catch (e: any) { setError(e.message); setBusy(false); }
+  };
   const copy = () => { navigator.clipboard?.writeText(link); setCopied(true); setTimeout(() => setCopied(false), 2000); };
 
   const visible = board.slice(0, MAX_ROWS);
@@ -279,16 +324,7 @@ function LiveScreen({ id }: { id: string }) {
 
   return (
     <div ref={rootRef} className="min-h-screen bg-[radial-gradient(ellipse_at_top,_#1e1b4b,_#020617_70%)] text-white overflow-hidden relative">
-      <style>{`
-        @keyframes ev-flash { 0% { box-shadow: 0 0 0 0 rgba(250,204,21,.9); background: rgba(250,204,21,.35); } 100% { box-shadow: 0 0 0 14px rgba(250,204,21,0); } }
-        @keyframes ev-toast { from { transform: translateY(20px); opacity: 0 } to { transform: none; opacity: 1 } }
-        @keyframes ev-pulse { 0%,100% { opacity: 1 } 50% { opacity: .35 } }
-        @keyframes ev-rise { from { transform: translateY(120%); opacity: 0 } to { transform: none; opacity: 1 } }
-        @keyframes ev-pop { 0% { transform: scale(.3); opacity: 0 } 70% { transform: scale(1.08) } 100% { transform: scale(1); opacity: 1 } }
-        @keyframes ev-confetti { 0% { transform: translateY(-10vh) rotate(0); opacity: 1 } 100% { transform: translateY(110vh) rotate(720deg); opacity: .9 } }
-        @keyframes ev-glow { 0%,100% { filter: drop-shadow(0 0 12px rgba(250,204,21,.5)) } 50% { filter: drop-shadow(0 0 32px rgba(250,204,21,.95)) } }
-        .ev-row { transition: top .8s cubic-bezier(.22,1,.36,1); }
-      `}</style>
+      <style>{EVENT_KEYFRAMES}</style>
 
       {/* Barra superior */}
       <header className="flex flex-wrap items-center gap-3 px-4 sm:px-8 pt-4">
@@ -308,6 +344,7 @@ function LiveScreen({ id }: { id: string }) {
             : <>
               <button type="button" onClick={() => setShowFinal(true)} className="rounded-xl bg-amber-400 hover:bg-amber-300 text-slate-900 px-4 py-2.5 font-black inline-flex items-center gap-2"><Trophy size={17}/> Resultado final</button>
               {!fullscreen && <button type="button" disabled={busy} onClick={reopen} className="rounded-xl bg-white/10 hover:bg-white/20 px-3 py-2.5 font-bold inline-flex items-center gap-2"><RotateCcw size={16}/> Reabrir</button>}
+              {!fullscreen && <button type="button" disabled={busy} onClick={removeEvent} className="rounded-xl bg-red-500/20 hover:bg-red-500/30 text-red-200 px-3 py-2.5 font-bold inline-flex items-center gap-2" title="Excluir evento encerrado"><Trash2 size={16}/> Excluir</button>}
             </>}
         </div>
       </header>
@@ -397,56 +434,9 @@ function LiveScreen({ id }: { id: string }) {
 // 3. Revelação do grande vencedor
 
 function FinalReveal({ event, board, onClose }: { event: EventInfo; board: Standing[]; onClose: () => void }) {
-  // 0: suspense · 1: 3º lugar · 2: 2º lugar · 3: "e o grande vencedor é..." · 4: campeão
-  const [stage, setStage] = useState(0);
-  useEffect(() => {
-    const times = [1200, 3200, 5200, 8200];
-    const timers = times.map((ms, i) => window.setTimeout(() => setStage(i + 1), ms));
-    return () => timers.forEach(t => window.clearTimeout(t));
-  }, []);
-  const [first, second, third] = board;
-  const confetti = useMemo(() => Array.from({ length: 90 }, (_, i) => ({
-    left: Math.random() * 100, delay: Math.random() * 3, duration: 3 + Math.random() * 3,
-    color: ['#facc15', '#f97316', '#22c55e', '#38bdf8', '#e879f9', '#ffffff'][i % 6], size: 6 + Math.random() * 8
-  })), []);
-
-  const Pedestal = ({ p, place, height, show, color }: { p?: Standing; place: number; height: string; show: boolean; color: string }) => (
-    <div className="flex flex-col items-center justify-end w-full">
-      <div className="text-center mb-3 min-h-[96px] flex flex-col justify-end" style={show ? { animation: 'ev-pop .7s ease-out both' } : { opacity: 0 }}>
-        {p ? <>
-          <p className={`font-black leading-tight ${place === 1 ? 'text-2xl sm:text-4xl text-amber-300' : 'text-lg sm:text-2xl'}`}>{p.name}</p>
-          <p className="text-xs sm:text-sm text-slate-300">{p.company || '—'}</p>
-          <p className="text-xs sm:text-sm text-slate-400 mt-1">{p.totalPoints} pts · {p.league.correctAnswers}/{p.league.totalQuestions} · {formatDuration(p.league.totalTimeSeconds)}</p>
-        </> : <p className="text-slate-500">—</p>}
-      </div>
-      <div className={`w-full rounded-t-2xl ${color} grid place-items-start justify-center pt-3 text-4xl sm:text-6xl font-black text-slate-900/80 shadow-2xl`} style={{ height, ...(show ? { animation: 'ev-rise .8s ease-out both' } : { opacity: 0 }) }}>{place}º</div>
-    </div>
-  );
-
-  return (
-    <div className="fixed inset-0 z-50 bg-[radial-gradient(ellipse_at_center,_#312e81,_#020617_75%)] text-white overflow-hidden flex flex-col">
-      {stage >= 4 && confetti.map((c, i) => <span key={i} className="absolute top-0 rounded-sm pointer-events-none" style={{ left: c.left + '%', width: c.size, height: c.size * 0.5, background: c.color, animation: `ev-confetti ${c.duration}s linear ${c.delay}s infinite` }}/>)}
-      <div className="flex justify-end p-4 relative z-10">
-        <button type="button" onClick={onClose} className="rounded-xl bg-white/10 hover:bg-white/20 px-3 py-2 text-sm font-bold inline-flex items-center gap-2"><X size={16}/> Ver classificação</button>
-      </div>
-      <div className="text-center px-4 relative z-10">
-        <p className="text-sm font-black uppercase tracking-[0.3em] text-amber-300">Resultado final</p>
-        <h2 className="text-2xl sm:text-4xl font-black mt-1">{event.title}</h2>
-        <p className="mt-4 h-12 text-xl sm:text-3xl font-black text-slate-200">
-          {stage === 0 && 'Preparando o pódio…'}
-          {stage === 3 && <span style={{ animation: 'ev-pulse 1s infinite' }}>🥁 E o grande vencedor é…</span>}
-          {stage >= 4 && first && <span className="text-amber-300 inline-flex items-center gap-2" style={{ animation: 'ev-pop .6s ease-out both' }}><Crown/> Parabéns, {first.name.split(' ')[0]}!</span>}
-        </p>
-      </div>
-      {board.length === 0 ? <p className="flex-1 grid place-items-center text-slate-400 text-xl">Nenhum participante respondeu.</p> :
-        <div className="flex-1 flex items-end justify-center gap-2 sm:gap-5 px-4 pb-0 relative z-10">
-          <div className="w-1/3 max-w-[260px]"><Pedestal p={second} place={2} height="34vh" show={stage >= 2} color="bg-gradient-to-b from-slate-100 to-slate-400"/></div>
-          <div className="w-1/3 max-w-[300px] flex flex-col items-center justify-end">
-            {stage >= 4 && first && <Crown size={64} className="text-amber-300 mb-1" style={{ animation: 'ev-pop .6s ease-out both, ev-glow 2s ease-in-out .6s infinite' }}/>}
-            <Pedestal p={first} place={1} height="46vh" show={stage >= 4} color="bg-gradient-to-b from-yellow-300 to-amber-500"/>
-          </div>
-          <div className="w-1/3 max-w-[260px]"><Pedestal p={third} place={3} height="24vh" show={stage >= 1} color="bg-gradient-to-b from-orange-300 to-orange-600"/></div>
-        </div>}
-    </div>
-  );
+  const entries: PodiumEntry[] = board.map(p => ({
+    key: p.key, name: p.name, company: p.company, points: p.totalPoints,
+    detail: `${p.league.correctAnswers}/${p.league.totalQuestions} · ${formatDuration(p.league.totalTimeSeconds)}`
+  }));
+  return <EventPodium title={event.title} entries={entries} onClose={onClose}/>;
 }
