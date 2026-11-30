@@ -521,6 +521,7 @@ model Competition {
   quizParticipationPoints  Int                @default(5)
   quizPerformancePoints    Int                @default(1) // pontos por ponto obtido no questionário
   quizSpeedPoints           Int                @default(5) // bônus por conclusão em até 90 segundos
+  mode                     String             @default("GERAL") // GERAL | QUIZ_PONTOS_CORRIDOS (só questionários, pontos por acerto)
   companyId                String
   company                  Company            @relation(fields: [companyId], references: [id], onDelete: Cascade)
   organizerId              String

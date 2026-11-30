@@ -1,12 +1,30 @@
 'use client';
 
 import React, { useCallback, useEffect, useState } from 'react';
-import { CalendarDays, Check, CheckCircle2, ChevronDown, ChevronRight, Crown, Loader2, Pencil, Plus, RefreshCw, RotateCcw, SlidersHorizontal, Star, Trash2, Trophy, Users, X } from 'lucide-react';
+import { CalendarDays, Check, CheckCircle2, ChevronDown, ChevronRight, Crown, ListChecks, Loader2, Pencil, Plus, RefreshCw, RotateCcw, SlidersHorizontal, Star, Timer, Trash2, Trophy, Users, X } from 'lucide-react';
 
 type Participant = {
   registration: string; name: string; totalPoints: number;
   ddsParticipations: number; quizParticipations: number; performancePoints: number; speedPoints: number;
   bonusPoints?: number; bonus?: Record<string, { quantity: number; points: number }>;
+  league?: { correctAnswers: number; totalQuestions: number; totalTimeSeconds: number; missingTime: number; lastSubmittedAt: string | null };
+  tiebreak?: string | null;
+};
+type CompetitionMode = 'GERAL' | 'QUIZ_PONTOS_CORRIDOS';
+const isLeague = (c: { mode?: string }) => c.mode === 'QUIZ_PONTOS_CORRIDOS';
+
+/** 754 s -> "12min34s" */
+function formatDuration(seconds: number) {
+  const s = Math.max(0, Math.round(seconds));
+  const h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60), r = s % 60;
+  if (h) return `${h}h${String(m).padStart(2, '0')}min`;
+  if (m) return `${m}min${String(r).padStart(2, '0')}s`;
+  return `${r}s`;
+}
+
+const TIEBREAK_LABELS: Record<string, string> = {
+  acertos: 'Desempate: mais acertos', tempo: 'Desempate: menor tempo', 'questionários': 'Desempate: mais questionários',
+  envio: 'Desempate: concluiu primeiro', 'empate total': 'Empate em todos os critérios'
 };
 type BonusCriterion = { id: string; name: string; weight: number };
 type BonusEntry = {
@@ -18,6 +36,7 @@ type Competition = {
   id: string; name: string; description?: string | null;
   startDate: string; endDate: string; status: 'SCHEDULED' | 'ACTIVE' | 'FINISHED' | 'CANCELLED';
   ddsAttendancePoints: number; quizParticipationPoints: number; quizPerformancePoints: number; quizSpeedPoints: number;
+  mode?: CompetitionMode;
   leaderboard: Participant[];
   bonusCriteria?: BonusCriterion[];
   bonusEntries?: BonusEntry[];
@@ -171,7 +190,11 @@ function ScoringPanel({ comp, onChanged, onError }: { comp: Competition; onChang
     return !q || e.participantName.toLowerCase().includes(q) || e.participantRegistration.toLowerCase().includes(q) || e.criterionName.toLowerCase().includes(q);
   });
 
-  const weightFields: { key: keyof typeof weights; label: string }[] = [
+  const weightFields: { key: keyof typeof weights; label: string }[] = isLeague(comp) ? [
+    { key: 'quizPerformancePoints', label: 'Pontos por resposta correta' },
+    { key: 'quizParticipationPoints', label: 'Pontos por questionário respondido' },
+    { key: 'quizSpeedPoints', label: 'Bônus por concluir em até 1min30s' }
+  ] : [
     { key: 'ddsAttendancePoints', label: 'Presença em cada DDS' },
     { key: 'quizParticipationPoints', label: 'Cada questionário respondido' },
     { key: 'quizPerformancePoints', label: 'Por ponto percentual de desempenho' },
@@ -187,7 +210,7 @@ function ScoringPanel({ comp, onChanged, onError }: { comp: Competition; onChang
             <h4 className="font-extrabold text-slate-800 text-sm">Peso dos indicadores automáticos</h4>
             {weightsChanged && <button type="button" onClick={saveWeights} className="rounded-lg bg-emerald-600 hover:bg-emerald-700 px-3 py-1.5 text-xs font-extrabold text-white inline-flex items-center gap-1.5 disabled:opacity-60"><Check size={14}/> Salvar pesos e recalcular</button>}
           </div>
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+          <div className={`grid grid-cols-1 sm:grid-cols-2 ${isLeague(comp) ? 'lg:grid-cols-3' : 'lg:grid-cols-4'} gap-3`}>
             {weightFields.map(f => <label key={f.key} className="text-xs font-semibold text-slate-600">{f.label}
               <input type="number" min="0" max="1000" value={weights[f.key]} onChange={e => setWeights(w => ({ ...w, [f.key]: Number(e.target.value) }))} className={`mt-1 ${inputCls}`}/>
             </label>)}
@@ -314,6 +337,8 @@ export default function CompetitionManager() {
   const [quizPoints, setQuizPoints] = useState(5);
   const [performancePoints, setPerformancePoints] = useState(1);
   const [speedPoints, setSpeedPoints] = useState(5);
+  const [mode, setMode] = useState<CompetitionMode>('GERAL');
+  const [autoRefresh, setAutoRefresh] = useState(false);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editingName, setEditingName] = useState('');
   const [scoringOpen, setScoringOpen] = useState<Record<string, boolean>>({});
@@ -340,6 +365,19 @@ export default function CompetitionManager() {
 
   useEffect(() => { load(); }, [load]);
 
+  // Atualização automática do ranking (útil para projetar o placar durante um evento ao vivo).
+  useEffect(() => {
+    if (!autoRefresh) return;
+    const timer = window.setInterval(() => { reload().catch(() => undefined); }, 15000);
+    return () => window.clearInterval(timer);
+  }, [autoRefresh, reload]);
+
+  const chooseMode = (next: CompetitionMode) => {
+    setMode(next);
+    if (next === 'QUIZ_PONTOS_CORRIDOS') { setPerformancePoints(10); setQuizPoints(0); setSpeedPoints(0); }
+    else { setDdsPoints(10); setPerformancePoints(1); setQuizPoints(5); setSpeedPoints(5); }
+  };
+
   const createCompetition = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!name.trim() || !startDate || !endDate) { setError('Preencha o nome e o período da competição.'); return; }
@@ -350,13 +388,14 @@ export default function CompetitionManager() {
         body: JSON.stringify({
           name, description, startDate: new Date(startDate + 'T00:00:00').toISOString(),
           endDate: new Date(endDate + 'T23:59:59').toISOString(),
-          ddsAttendancePoints: ddsPoints, quizParticipationPoints: quizPoints,
+          mode,
+          ddsAttendancePoints: mode === 'QUIZ_PONTOS_CORRIDOS' ? 0 : ddsPoints, quizParticipationPoints: quizPoints,
           quizPerformancePoints: performancePoints, quizSpeedPoints: speedPoints
         })
       });
       const data = await response.json();
       if (!response.ok || !data.success) throw new Error(data.error || 'Não foi possível criar a competição.');
-      setName(''); setDescription(''); setEndDate(''); setShowForm(false);
+      setName(''); setDescription(''); setEndDate(''); setShowForm(false); chooseMode('GERAL');
       await load();
     } catch (e: any) { setError(e.message || 'Erro ao criar competição.'); }
     finally { setSaving(false); }
@@ -395,6 +434,9 @@ export default function CompetitionManager() {
           <p className="text-sm text-slate-600 truncate" title="Some pontos por presença nos DDS, participação e desempenho nos questionários, além de pontos extras lançados manualmente."><span className="font-extrabold text-slate-800">Competição de participação</span> · pontos por DDS, questionários e pontos extras</p>
         </div>
         <div className="flex gap-2 shrink-0">
+          <label className="px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white text-slate-700 font-bold text-xs inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer" title="Atualiza o ranking a cada 15 segundos">
+            <input type="checkbox" checked={autoRefresh} onChange={e => setAutoRefresh(e.target.checked)} className="accent-amber-600"/> Ao vivo
+          </label>
           <button type="button" onClick={load} className="px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white text-slate-700 font-bold text-xs inline-flex items-center gap-1.5 whitespace-nowrap"><RefreshCw size={13}/> Atualizar</button>
           <button type="button" onClick={() => setShowForm(v => !v)} className="px-3 py-1.5 rounded-lg bg-amber-600 hover:bg-amber-700 text-white font-extrabold text-xs inline-flex items-center gap-1.5 whitespace-nowrap"><Plus size={14}/> Nova competição</button>
         </div>
@@ -405,6 +447,18 @@ export default function CompetitionManager() {
       {showForm && (
         <form onSubmit={createCompetition} className="rounded-2xl border border-slate-200 bg-white p-5 sm:p-6 space-y-4 shadow-sm">
           <div><h3 className="font-black text-slate-900 text-lg">Criar competição</h3><p className="text-sm text-slate-500">Defina o período e os pontos de cada critério. Os pontos são acumulados automaticamente a partir dos registros vinculados à matrícula.</p></div>
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-3" role="radiogroup" aria-label="Tipo de competição">
+            {([
+              { value: 'GERAL', icon: <Trophy size={18}/>, title: 'Competição geral', text: 'Soma presença em DDS, participação e desempenho nos questionários e pontos extras.' },
+              { value: 'QUIZ_PONTOS_CORRIDOS', icon: <ListChecks size={18}/>, title: 'Pontos corridos · só questionários', text: 'Cada acerto vale pontos. Em caso de empate, vence quem respondeu em menos tempo. Ideal para eventos e SIPAT.' }
+            ] as const).map(opt => (
+              <button key={opt.value} type="button" role="radio" aria-checked={mode === opt.value} onClick={() => chooseMode(opt.value)}
+                className={`text-left rounded-xl border-2 p-3 transition ${mode === opt.value ? 'border-amber-500 bg-amber-50' : 'border-slate-200 bg-white hover:border-slate-300'}`}>
+                <span className={`inline-flex items-center gap-2 font-extrabold text-sm ${mode === opt.value ? 'text-amber-800' : 'text-slate-800'}`}>{opt.icon}{opt.title}</span>
+                <span className="block text-xs text-slate-500 mt-1">{opt.text}</span>
+              </button>
+            ))}
+          </div>
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
             <label className="text-xs font-bold text-slate-700">Nome da competição
               <input required maxLength={120} value={name} onChange={e => setName(e.target.value)} placeholder="Ex.: Desafio Segurança em Primeiro Lugar" className="mt-1 w-full rounded-xl border border-slate-300 px-3 py-3 text-sm font-medium outline-none focus:border-amber-500"/>
@@ -419,6 +473,26 @@ export default function CompetitionManager() {
               <input required type="date" min={startDate} value={endDate} onChange={e => setEndDate(e.target.value)} className="mt-1 w-full rounded-xl border border-slate-300 px-3 py-3 text-sm"/>
             </label>
           </div>
+          {mode === 'QUIZ_PONTOS_CORRIDOS' ? <div className="rounded-xl bg-slate-50 border border-slate-200 p-4">
+            <h4 className="font-extrabold text-slate-800 text-sm mb-3">Pontuação dos questionários</h4>
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+              <label className="text-xs font-semibold text-slate-600">Pontos por resposta correta
+                <input type="number" min="0" max="1000" value={performancePoints} onChange={e => setPerformancePoints(Number(e.target.value))} className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2.5 text-sm"/>
+              </label>
+              <label className="text-xs font-semibold text-slate-600">Pontos por questionário respondido (opcional)
+                <input type="number" min="0" max="1000" value={quizPoints} onChange={e => setQuizPoints(Number(e.target.value))} className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2.5 text-sm"/>
+              </label>
+              <label className="text-xs font-semibold text-slate-600">Bônus por concluir em até 1min30s (opcional)
+                <input type="number" min="0" max="1000" value={speedPoints} onChange={e => setSpeedPoints(Number(e.target.value))} className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2.5 text-sm"/>
+              </label>
+            </div>
+            <div className="mt-3 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-[11px] text-amber-900 space-y-1">
+              <p className="font-extrabold">Como funciona</p>
+              <p>• Contam todos os questionários respondidos com matrícula no período. Presença em DDS não pontua.</p>
+              <p>• Vale a <b>primeira tentativa</b> de cada pessoa em cada questionário — refazer não muda a nota.</p>
+              <p>• Desempate, nesta ordem: <b>1)</b> mais acertos · <b>2)</b> menor tempo total de resposta · <b>3)</b> mais questionários respondidos · <b>4)</b> quem concluiu primeiro.</p>
+            </div>
+          </div> : <>
           <div className="rounded-xl bg-slate-50 border border-slate-200 p-4">
             <h4 className="font-extrabold text-slate-800 text-sm mb-3">Pontuação por critério</h4>
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
@@ -438,6 +512,7 @@ export default function CompetitionManager() {
             <p className="text-[11px] text-slate-500 mt-2">O bônus de velocidade é concedido uma vez por questionário quando a conclusão ocorre em até 90 segundos. Acima desse tempo, não há bônus.</p>
             <p className="text-[11px] text-slate-500 mt-1">Exemplo: com 1 ponto por percentual, uma nota de 85% gera 85 pontos de desempenho, além dos pontos por participação.</p>
           </div>
+          </>}
           <div className="flex justify-end gap-2">
             <button type="button" onClick={() => setShowForm(false)} className="px-4 py-2.5 rounded-xl border border-slate-200 text-slate-600 font-bold text-sm">Cancelar</button>
             <button disabled={saving} className="px-5 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-extrabold text-sm inline-flex items-center gap-2 disabled:opacity-60">{saving ? <Loader2 size={16} className="animate-spin"/> : <CheckCircle2 size={16}/>} Criar competição</button>
@@ -451,14 +526,16 @@ export default function CompetitionManager() {
           const winner = comp.status === 'FINISHED' ? comp.leaderboard?.[0] : null;
           return <section key={comp.id} className="rounded-2xl border border-slate-200 bg-white shadow-sm overflow-hidden">
             <div className="p-4 sm:p-5 flex flex-col md:flex-row md:items-center justify-between gap-3 border-b border-slate-100">
-              <div><div className="flex flex-wrap items-center gap-2">{editingId === comp.id ? <form className="flex flex-wrap items-center gap-2" onSubmit={e => { e.preventDefault(); updateCompetition(comp.id, { name: editingName }); }}><input autoFocus maxLength={120} value={editingName} onChange={e => setEditingName(e.target.value)} className="min-w-[220px] rounded-lg border border-slate-300 px-3 py-2 text-sm font-bold" aria-label="Novo nome da competição"/><button disabled={saving || !editingName.trim()} className="rounded-lg bg-emerald-600 p-2 text-white" title="Salvar nome"><Check size={16}/></button><button type="button" onClick={() => { setEditingId(null); setEditingName(''); }} className="rounded-lg border border-slate-200 p-2 text-slate-600" title="Cancelar edição"><X size={16}/></button></form> : <><h3 className="font-black text-slate-900 text-lg">{comp.name}</h3><button type="button" onClick={() => { setEditingId(comp.id); setEditingName(comp.name); }} className="rounded-lg border border-slate-200 p-1.5 text-slate-500" title="Editar nome da competição"><Pencil size={14}/></button></>}<span className={`rounded-full px-2.5 py-1 text-[10px] font-black uppercase ${comp.status === 'ACTIVE' ? 'bg-emerald-100 text-emerald-700' : comp.status === 'FINISHED' ? 'bg-slate-200 text-slate-700' : 'bg-amber-100 text-amber-700'}`}>{statusLabels[comp.status]}</span></div>{comp.description && <p className="text-sm text-slate-500 mt-1">{comp.description}</p>}<p className="text-xs text-slate-500 mt-2 flex items-center gap-2"><CalendarDays size={13}/>{new Date(comp.startDate).toLocaleDateString('pt-BR')} até {new Date(comp.endDate).toLocaleDateString('pt-BR')}</p></div>
+              <div><div className="flex flex-wrap items-center gap-2">{editingId === comp.id ? <form className="flex flex-wrap items-center gap-2" onSubmit={e => { e.preventDefault(); updateCompetition(comp.id, { name: editingName }); }}><input autoFocus maxLength={120} value={editingName} onChange={e => setEditingName(e.target.value)} className="min-w-[220px] rounded-lg border border-slate-300 px-3 py-2 text-sm font-bold" aria-label="Novo nome da competição"/><button disabled={saving || !editingName.trim()} className="rounded-lg bg-emerald-600 p-2 text-white" title="Salvar nome"><Check size={16}/></button><button type="button" onClick={() => { setEditingId(null); setEditingName(''); }} className="rounded-lg border border-slate-200 p-2 text-slate-600" title="Cancelar edição"><X size={16}/></button></form> : <><h3 className="font-black text-slate-900 text-lg">{comp.name}</h3><button type="button" onClick={() => { setEditingId(comp.id); setEditingName(comp.name); }} className="rounded-lg border border-slate-200 p-1.5 text-slate-500" title="Editar nome da competição"><Pencil size={14}/></button></>}{isLeague(comp) && <span className="rounded-full bg-indigo-100 px-2.5 py-1 text-[10px] font-black uppercase text-indigo-700 inline-flex items-center gap-1"><ListChecks size={11}/> Pontos corridos · questionários</span>}<span className={`rounded-full px-2.5 py-1 text-[10px] font-black uppercase ${comp.status === 'ACTIVE' ? 'bg-emerald-100 text-emerald-700' : comp.status === 'FINISHED' ? 'bg-slate-200 text-slate-700' : 'bg-amber-100 text-amber-700'}`}>{statusLabels[comp.status]}</span></div>{comp.description && <p className="text-sm text-slate-500 mt-1">{comp.description}</p>}<p className="text-xs text-slate-500 mt-2 flex items-center gap-2"><CalendarDays size={13}/>{new Date(comp.startDate).toLocaleDateString('pt-BR')} até {new Date(comp.endDate).toLocaleDateString('pt-BR')}</p></div>
               <div className="flex flex-wrap gap-2"><button type="button" onClick={() => setScoringOpen(o => ({ ...o, [comp.id]: !o[comp.id] }))} className={`rounded-xl border px-4 py-2.5 text-xs font-extrabold inline-flex items-center gap-2 ${scoringOpen[comp.id] ? 'border-amber-300 bg-amber-50 text-amber-800' : 'border-slate-200 bg-white text-slate-700'}`}><SlidersHorizontal size={14}/> Pontos extras e pesos</button>{comp.status === 'ACTIVE' && <button type="button" onClick={() => finishCompetition(comp.id)} className="rounded-xl bg-slate-900 px-4 py-2.5 text-xs font-extrabold text-white">Encerrar competição</button>}{comp.status === 'FINISHED' && <button type="button" disabled={saving} onClick={() => { if (window.confirm('Deseja reabrir esta competição? Ela voltará para Em andamento e manterá o período e os critérios configurados.')) updateCompetition(comp.id, { status: 'ACTIVE' }); }} className="rounded-xl bg-emerald-600 hover:bg-emerald-700 px-4 py-2.5 text-xs font-extrabold text-white inline-flex items-center gap-2 disabled:opacity-60"><RotateCcw size={14}/> Reabrir competição</button>}</div>
             </div>
-            {winner && <div className="px-5 py-3 bg-amber-50 border-b border-amber-100 flex items-center gap-3"><Crown className="text-amber-600" size={22}/><div><p className="text-[10px] font-black uppercase tracking-wider text-amber-700">Grande vencedor</p><p className="font-black text-slate-900">{winner.name} · Matrícula {winner.registration} · {winner.totalPoints} pontos</p></div></div>}
+            {winner && <div className="px-5 py-3 bg-amber-50 border-b border-amber-100 flex items-center gap-3"><Crown className="text-amber-600" size={22}/><div><p className="text-[10px] font-black uppercase tracking-wider text-amber-700">Grande vencedor</p><p className="font-black text-slate-900">{winner.name} · Matrícula {winner.registration} · {winner.totalPoints} pontos{isLeague(comp) && winner.league ? ` · ${winner.league.correctAnswers} acertos em ${formatDuration(winner.league.totalTimeSeconds)}` : ''}</p></div></div>}
             {scoringOpen[comp.id] && <ScoringPanel comp={comp} onChanged={reload} onError={setError}/>}
             <div className="p-4 sm:p-5">
               <div className="flex items-center gap-2 mb-3 text-xs font-black uppercase tracking-wider text-slate-500"><Users size={14}/> Classificação geral</div>
+              {isLeague(comp) && <p className="text-[11px] text-slate-500 -mt-1 mb-3">{comp.quizPerformancePoints} ponto(s) por acerto · desempate: acertos → menor tempo → questionários → quem concluiu primeiro</p>}
               {!comp.leaderboard?.length ? <p className="text-sm text-slate-500 py-4">Ainda não há participações pontuadas com matrícula nesta competição.</p> :
+                isLeague(comp) ? <LeagueTable comp={comp} expanded={expandedRows} onToggle={key => setExpandedRows(r => ({ ...r, [key]: !r[key] }))}/> :
                 <LeaderboardTable comp={comp} expanded={expandedRows} onToggle={key => setExpandedRows(r => ({ ...r, [key]: !r[key] }))} onChanged={reload} onError={setError}/>}
             </div>
           </section>;
@@ -532,6 +609,52 @@ function LeaderboardTable({ comp, expanded, onToggle, onChanged, onError }: {
                   </span>}
                 </li>)}
             </ul>}
+          </td></tr>}
+        </React.Fragment>;
+      })}</tbody>
+    </table></div>
+  );
+}
+
+function LeagueTable({ comp, expanded, onToggle }: { comp: Competition; expanded: Record<string, boolean>; onToggle: (key: string) => void }) {
+  const criteria = comp.bonusCriteria || [];
+  const medal = (i: number) => i === 0 ? 'bg-amber-400 text-white' : i === 1 ? 'bg-slate-300 text-slate-800' : i === 2 ? 'bg-orange-300 text-orange-900' : 'bg-slate-100 text-slate-500';
+  return (
+    <div className="overflow-x-auto"><table className="w-full text-left text-sm">
+      <thead><tr className="text-[10px] uppercase tracking-wider text-slate-500 border-b border-slate-200">
+        <th className="py-2 pr-3">Pos.</th><th className="py-2 pr-3">Colaborador</th><th className="py-2 pr-3">Matrícula</th>
+        <th className="py-2 pr-3">Questionários</th><th className="py-2 pr-3">Acertos</th><th className="py-2 pr-3">Tempo total</th>
+        <th className="py-2 text-right">Pontos</th>
+      </tr></thead>
+      <tbody>{comp.leaderboard.map((p, i) => {
+        const key = comp.id + ':' + p.registration;
+        const isOpen = !!expanded[key];
+        const l = p.league || { correctAnswers: 0, totalQuestions: 0, totalTimeSeconds: 0, missingTime: 0, lastSubmittedAt: null };
+        const accuracy = l.totalQuestions ? Math.round((l.correctAnswers / l.totalQuestions) * 100) : 0;
+        return <React.Fragment key={p.registration}>
+          <tr className={`border-b border-slate-100 last:border-0 ${i < 3 ? 'bg-amber-50/40' : ''}`}>
+            <td className="py-3 pr-3"><span className={`inline-flex h-7 w-7 items-center justify-center rounded-full text-xs font-black ${medal(i)}`}>{i + 1}º</span></td>
+            <td className="py-3 pr-3 font-bold text-slate-800">
+              <button type="button" onClick={() => onToggle(key)} className="inline-flex items-center gap-1 text-left hover:text-amber-700" title="Ver detalhamento">
+                {isOpen ? <ChevronDown size={14}/> : <ChevronRight size={14}/>}{p.name}
+              </button>
+              {p.tiebreak && <span className="ml-2 rounded-full bg-indigo-50 border border-indigo-200 px-2 py-0.5 text-[10px] font-bold text-indigo-700 whitespace-nowrap">{TIEBREAK_LABELS[p.tiebreak] || p.tiebreak}</span>}
+            </td>
+            <td className="py-3 pr-3 font-mono text-slate-600">{p.registration}</td>
+            <td className="py-3 pr-3">{p.quizParticipations}</td>
+            <td className="py-3 pr-3"><b>{l.correctAnswers}</b><span className="text-slate-400">/{l.totalQuestions}</span> <span className="text-[10px] text-slate-400">({accuracy}%)</span></td>
+            <td className="py-3 pr-3 whitespace-nowrap"><span className="inline-flex items-center gap-1"><Timer size={13} className="text-slate-400"/>{formatDuration(l.totalTimeSeconds)}</span>{l.missingTime > 0 && <span className="block text-[10px] text-red-500" title="Questionários sem tempo registrado ficam atrás no desempate por tempo">{l.missingTime} sem tempo</span>}</td>
+            <td className="py-3 text-right font-black text-emerald-700 text-base">{p.totalPoints}</td>
+          </tr>
+          {isOpen && <tr className="bg-slate-50 border-b border-slate-100"><td colSpan={7} className="px-4 py-3">
+            <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-6 gap-2 text-xs">
+              <Detail label="Acertos" value={p.performancePoints} hint={`${l.correctAnswers} × ${comp.quizPerformancePoints}`}/>
+              {comp.quizParticipationPoints > 0 && <Detail label="Participação" value={p.quizParticipations * comp.quizParticipationPoints} hint={`${p.quizParticipations} × ${comp.quizParticipationPoints}`}/>}
+              {comp.quizSpeedPoints > 0 && <Detail label="Bônus rapidez" value={p.speedPoints} hint={`até 1min30s · ${comp.quizSpeedPoints}`}/>}
+              {criteria.map(c => <Detail key={c.id} label={c.name} value={p.bonus?.[c.id]?.points || 0} hint={`${p.bonus?.[c.id]?.quantity || 0} × ${c.weight}`} highlight/>)}
+              <Detail label="Total" value={p.totalPoints} strong/>
+            </div>
+            {l.lastSubmittedAt && <p className="mt-2 text-[11px] text-slate-500">Último envio: {new Date(l.lastSubmittedAt).toLocaleString('pt-BR')}</p>}
           </td></tr>}
         </React.Fragment>;
       })}</tbody>

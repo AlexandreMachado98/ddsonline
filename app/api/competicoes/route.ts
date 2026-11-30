@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server';
 import prisma from '@/lib/prisma';
 import { getAuthenticatedUser } from '@/lib/auth';
 import { ensureCompetitionBonusTables } from '@/lib/competitionBonusSchema';
+import { COMPETITION_MODES, addLeagueStats, buildQuizLeagueEvents, emptyLeagueStats, isQuizLeague, sortQuizLeague } from '@/lib/competitionQuizLeague';
 
 export const dynamic = 'force-dynamic';
 
@@ -18,6 +19,30 @@ async function refreshCompetitionEvents(competition: any) {
   const start = new Date(competition.startDate);
   const end = new Date(competition.endDate);
   end.setHours(23, 59, 59, 999);
+
+  if (isQuizLeague(competition.mode)) {
+    // Pontos corridos: somente questionários, pontos por acerto, primeira tentativa de cada colaborador.
+    const leagueAttempts = await prisma.quizAttempt.findMany({
+      where: {
+        submittedAt: { gte: start, lte: end },
+        participantRegistration: { not: null, notIn: [''] },
+        OR: [
+          { quiz: { meeting: { companyId: competition.companyId } } },
+          { quiz: { creator: { companyId: competition.companyId } } }
+        ]
+      },
+      select: {
+        id: true, quizId: true, participantName: true, participantRegistration: true,
+        submittedAt: true, timeSpentSeconds: true, answers: { select: { correct: true } }
+      }
+    });
+    const leagueEvents = buildQuizLeagueEvents(competition, leagueAttempts as any);
+    await prisma.$transaction([
+      prisma.competitionEvent.deleteMany({ where: { competitionId: competition.id } }),
+      ...(leagueEvents.length ? [prisma.competitionEvent.createMany({ data: leagueEvents, skipDuplicates: true })] : [])
+    ]);
+    return;
+  }
 
   const attendances = await prisma.attendance.findMany({
     where: {
@@ -111,6 +136,8 @@ async function refreshCompetitionEvents(competition: any) {
 export async function GET(req: Request) {
   const user = await getAuthenticatedUser(req);
   if (!user) return json('Sessão inválida.', 401);
+  // Garante a coluna "mode" e as tabelas de pontos extras antes de qualquer consulta.
+  await ensureCompetitionBonusTables();
 
   try {
     const competitions = await prisma.competition.findMany({
@@ -144,7 +171,6 @@ export async function GET(req: Request) {
     const competitionIds = refreshed.map((c: any) => c.id);
     let bonusCriteriaRows: any[] = [];
     let bonusEntryRows: any[] = [];
-    await ensureCompetitionBonusTables();
     try {
       [bonusCriteriaRows, bonusEntryRows] = await Promise.all([
         prisma.competitionBonusCriterion.findMany({ where: { competitionId: { in: competitionIds } }, orderBy: { createdAt: 'asc' } }),
@@ -164,7 +190,8 @@ export async function GET(req: Request) {
       const emptyParticipant = (registration: string, name: string) => ({
         registration, name, totalPoints: 0,
         ddsParticipations: 0, quizParticipations: 0, performancePoints: 0, speedPoints: 0,
-        bonusPoints: 0, bonus: {} as Record<string, { quantity: number; points: number }>
+        bonusPoints: 0, bonus: {} as Record<string, { quantity: number; points: number }>,
+        league: emptyLeagueStats()
       });
       for (const event of competition.events) {
         const key = event.participantRegistration;
@@ -172,7 +199,10 @@ export async function GET(req: Request) {
         current.name = event.participantName || current.name;
         current.totalPoints += event.points;
         if (event.type === 'DDS_ATTENDANCE') current.ddsParticipations += 1;
-        if (event.type === 'QUIZ_PARTICIPATION') current.quizParticipations += 1;
+        if (event.type === 'QUIZ_PARTICIPATION') {
+          current.quizParticipations += 1;
+          addLeagueStats(current.league, event.details);
+        }
         if (event.type === 'QUIZ_PERFORMANCE') current.performancePoints += event.points;
         if (event.type === 'QUIZ_SPEED') current.speedPoints += event.points;
         participants.set(key, current);
@@ -199,9 +229,11 @@ export async function GET(req: Request) {
           quantity: entry.quantity, points, note: entry.note, createdAt: entry.createdAt
         }];
       });
-      const leaderboard = [...participants.values()].sort((a, b) =>
-        b.totalPoints - a.totalPoints || b.performancePoints - a.performancePoints || b.ddsParticipations - a.ddsParticipations || b.quizParticipations - a.quizParticipations || b.speedPoints - a.speedPoints || a.name.localeCompare(b.name, 'pt-BR')
-      );
+      const leaderboard = isQuizLeague(competition.mode)
+        ? sortQuizLeague([...participants.values()])
+        : [...participants.values()].sort((a, b) =>
+          b.totalPoints - a.totalPoints || b.performancePoints - a.performancePoints || b.ddsParticipations - a.ddsParticipations || b.quizParticipations - a.quizParticipations || b.speedPoints - a.speedPoints || a.name.localeCompare(b.name, 'pt-BR')
+        );
       return {
         ...competition, events: undefined, leaderboard, eventCount: competition.events.length,
         bonusCriteria: competition.bonusCriteria.map((c: any) => ({ id: c.id, name: c.name, weight: c.weight })),
@@ -220,6 +252,7 @@ export async function POST(req: Request) {
   const user = await getAuthenticatedUser(req);
   if (!user) return json('Sessão inválida.', 401);
   if (!['SUPER_ADMIN', 'COMPANY_ADMIN', 'ORGANIZER'].includes(user.role)) return json('Acesso negado.', 403);
+  await ensureCompetitionBonusTables();
 
   try {
     const body = await req.json();
@@ -227,10 +260,14 @@ export async function POST(req: Request) {
     const companyId = user.role === 'SUPER_ADMIN' ? body.companyId : user.companyId;
     const startDate = new Date(body.startDate);
     const endDate = new Date(body.endDate);
-    const ddsAttendancePoints = Number(body.ddsAttendancePoints ?? 10);
-    const quizParticipationPoints = Number(body.quizParticipationPoints ?? 5);
-    const quizPerformancePoints = Number(body.quizPerformancePoints ?? 1);
-    const quizSpeedPoints = Number(body.quizSpeedPoints ?? 5);
+    const mode = body.mode === undefined ? 'GERAL' : body.mode;
+    if (!COMPETITION_MODES.includes(mode)) return json('Modo de competição inválido.', 400);
+    const league = isQuizLeague(mode);
+    // No modo pontos corridos: 10 pontos por acerto; DDS, participação e velocidade começam zerados.
+    const ddsAttendancePoints = league ? 0 : Number(body.ddsAttendancePoints ?? 10);
+    const quizParticipationPoints = Number(body.quizParticipationPoints ?? (league ? 0 : 5));
+    const quizPerformancePoints = Number(body.quizPerformancePoints ?? (league ? 10 : 1));
+    const quizSpeedPoints = Number(body.quizSpeedPoints ?? (league ? 0 : 5));
 
     if (!name || name.length > 120) return json('Informe um nome de até 120 caracteres.', 400);
     if (!companyId) return json('A conta não está vinculada a uma empresa.', 400);
@@ -245,7 +282,7 @@ export async function POST(req: Request) {
       data: {
         name, description: typeof body.description === 'string' ? body.description.trim().slice(0, 1000) : null,
         startDate, endDate, companyId, organizerId: user.id,
-        ddsAttendancePoints, quizParticipationPoints, quizPerformancePoints, quizSpeedPoints,
+        ddsAttendancePoints, quizParticipationPoints, quizPerformancePoints, quizSpeedPoints, mode,
         status: startDate > new Date() ? 'SCHEDULED' : 'ACTIVE'
       }
     });
@@ -259,6 +296,7 @@ export async function POST(req: Request) {
 export async function PATCH(req: Request) {
   const user = await getAuthenticatedUser(req);
   if (!user) return json('Sessão inválida.', 401);
+  await ensureCompetitionBonusTables();
   try {
     const body = await req.json();
     if (typeof body.id !== 'string') return json('Solicitação inválida.', 400);
