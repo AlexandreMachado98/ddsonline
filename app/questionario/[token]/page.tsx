@@ -31,6 +31,7 @@ interface QuizData {
   title: string;
   passingScore: number;
   showRanking?: boolean;
+  eventMode?: boolean; // identificação só com nome e empresa
   meeting?: {
     topic: string;
     status: string;
@@ -173,8 +174,17 @@ function QuestionarioPublicoContent() {
   }, [token, searchParams]);
 
 
+  const eventMode = Boolean(quiz?.eventMode);
+  const roleLabel = eventMode ? 'Empresa' : 'Função';
+
   const handleContinueToInstructions = () => {
     setError(null);
+    if (eventMode) {
+      if (collaboratorName.trim().split(/\s+/).length < 2) { setError('Informe seu nome completo (nome e sobrenome).'); return; }
+      if (!collaboratorRole.trim()) { setError('Informe a empresa em que você trabalha.'); return; }
+      setEntryStage('instructions');
+      return;
+    }
     const identityMessage = identityBlockMessage(identityStatus);
     if (identityMessage) {
       setError(identityMessage);
@@ -226,11 +236,11 @@ function QuestionarioPublicoContent() {
       return;
     }
     if (!collaboratorRole.trim()) {
-      setError('Por favor, informe a Função do colaborador na operação.');
+      setError(eventMode ? 'Por favor, informe a empresa em que você trabalha.' : 'Por favor, informe a Função do colaborador na operação.');
       return;
     }
 
-    if (!/^\d{4}$/.test(collaboratorRegistration)) {
+    if (!eventMode && !/^\d{4}$/.test(collaboratorRegistration)) {
       setError('A matrícula deve conter exatamente 4 números (incluindo zeros à esquerda).');
       return;
     }
@@ -253,7 +263,7 @@ function QuestionarioPublicoContent() {
       attendanceProof: attendanceProof || undefined,
       participantName: collaboratorName.trim(),
       participantDoc: collaboratorRole.trim(),
-      participantRegistration: collaboratorRegistration,
+      participantRegistration: eventMode ? undefined : collaboratorRegistration,
       timeSpentSeconds,
       answers: quiz.questions.map(q => ({
         questionId: q.id,
@@ -674,6 +684,16 @@ function QuestionarioPublicoContent() {
           </div>
           <div><h2 className="text-base font-bold">{quiz?.title}</h2><p className="text-sm text-slate-400 mt-1">Preencha seus dados para registrar corretamente sua avaliação.</p></div>
           {error && <div role="alert" className="p-3 bg-rose-500/10 border border-rose-500/30 text-rose-300 text-sm rounded-xl flex gap-2"><AlertCircle size={17} className="shrink-0 mt-0.5" /><span>{error}</span></div>}
+          {eventMode ? <div className="space-y-4">
+            <div>
+              <label htmlFor="event-name" className="block text-xs font-bold text-slate-300 mb-1.5">Nome completo</label>
+              <input id="event-name" autoComplete="name" maxLength={160} value={collaboratorName} onChange={e => setCollaboratorName(e.target.value)} placeholder="Nome e sobrenome" className="w-full bg-slate-950 border border-slate-700 rounded-xl px-4 py-3 text-sm text-white outline-none focus:border-emerald-500"/>
+            </div>
+            <div>
+              <label htmlFor="event-company" className="block text-xs font-bold text-slate-300 mb-1.5">Empresa em que trabalha</label>
+              <input id="event-company" autoComplete="organization" maxLength={160} value={collaboratorRole} onChange={e => setCollaboratorRole(e.target.value)} placeholder="Ex.: AM TST" className="w-full bg-slate-950 border border-slate-700 rounded-xl px-4 py-3 text-sm text-white outline-none focus:border-emerald-500"/>
+            </div>
+          </div> :
           <CollaboratorIdentityFields
             registration={collaboratorRegistration}
             name={collaboratorName}
@@ -685,7 +705,7 @@ function QuestionarioPublicoContent() {
             onStatusChange={setIdentityStatus}
             inputClassName="w-full bg-slate-950 border border-slate-700 rounded-xl px-4 py-3 text-sm text-white outline-none focus:border-emerald-500"
             labelClassName="block text-xs font-bold text-slate-300 mb-1.5"
-          />
+          />}
           <button type="button" onClick={handleContinueToInstructions} className="w-full min-h-12 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-black text-sm flex items-center justify-center gap-2 transition-colors">Responder questionário <ArrowRight size={17} /></button>
           <p className="text-[11px] text-slate-500 text-center">Seus dados serão vinculados ao resultado desta avaliação.</p>
         </section>
@@ -703,7 +723,7 @@ function QuestionarioPublicoContent() {
             <div><p className="text-[10px] uppercase tracking-widest text-amber-300 font-black">Leia antes de iniciar</p><h1 className="text-xl font-black text-white">Orientações do questionário</h1></div>
           </div>
           <div className="rounded-2xl border border-slate-700 bg-slate-950 p-4 space-y-2">
-            <p className="text-sm text-slate-200 leading-relaxed">Este questionário é baseado nos DDS, campanhas e treinamentos realizados por você dentro da plataforma DDS ON.</p>
+            <p className="text-sm text-slate-200 leading-relaxed">{eventMode ? 'Cada resposta correta vale pontos. Em caso de empate, vence quem concluir em menos tempo.' : 'Este questionário é baseado nos DDS, campanhas e treinamentos realizados por você dentro da plataforma DDS ON.'}</p>
             <p className="text-sm text-slate-200 leading-relaxed">Ao iniciar, o cronômetro começará a contar o tempo da sua avaliação.</p>
           </div>
           <div className="rounded-2xl border border-rose-500/40 bg-rose-950/30 p-4 space-y-2">
@@ -714,8 +734,8 @@ function QuestionarioPublicoContent() {
           {error && <div role="alert" className="p-3 bg-amber-500/10 border border-amber-500/30 text-amber-200 text-sm rounded-xl flex gap-2"><AlertCircle size={17} className="shrink-0 mt-0.5" /><span>{error}</span></div>}
           <div className="rounded-xl bg-slate-950/70 border border-slate-800 p-3 text-xs text-slate-400 space-y-1">
             <p><span className="text-slate-500">Colaborador:</span> <strong className="text-white">{collaboratorName}</strong></p>
-            <p><span className="text-slate-500">Função:</span> <strong className="text-white">{collaboratorRole}</strong></p>
-            <p><span className="text-slate-500">Matrícula:</span> <strong className="text-white">{collaboratorRegistration}</strong></p>
+            <p><span className="text-slate-500">{roleLabel}:</span> <strong className="text-white">{collaboratorRole}</strong></p>
+            {!eventMode && <p><span className="text-slate-500">Matrícula:</span> <strong className="text-white">{collaboratorRegistration}</strong></p>}
           </div>
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
             <button type="button" onClick={() => { setError(null); setEntryStage('identity'); }} className="min-h-12 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 font-bold text-sm flex items-center justify-center gap-2"><ArrowLeft size={16} /> Corrigir meus dados</button>
@@ -744,8 +764,8 @@ function QuestionarioPublicoContent() {
 
           <div className="rounded-xl border border-slate-700 bg-slate-950/70 p-3 text-xs text-slate-300 flex flex-wrap gap-x-4 gap-y-1">
             <span>Colaborador: <strong className="text-white">{collaboratorName}</strong></span>
-            <span>Função: <strong className="text-white">{collaboratorRole}</strong></span>
-            <span>Matrícula: <strong className="text-white">{collaboratorRegistration}</strong></span>
+            <span>{roleLabel}: <strong className="text-white">{collaboratorRole}</strong></span>
+            {!eventMode && <span>Matrícula: <strong className="text-white">{collaboratorRegistration}</strong></span>}
           </div>
 
           {/* Barra de Progresso */}

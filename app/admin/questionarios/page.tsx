@@ -122,6 +122,7 @@ interface ExistingQuiz {
   isTemplate?: boolean;
   templateId?: string | null;
   showRanking?: boolean;
+  eventMode?: boolean; // identificação só com nome e empresa (sem matrícula)
   createdAt: string;
   publishedAt?: string;
   closedAt?: string;
@@ -955,6 +956,29 @@ function QuestionariosContent() {
     }
   };
 
+  // Modo evento: público responde só com nome e empresa (sem matrícula, foto ou assinatura)
+  const handleToggleEventMode = async (quizId: string, current: boolean) => {
+    try {
+      const res = await fetch('/api/questionarios', {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ id: quizId, eventMode: !current })
+      });
+      const data = await res.json();
+      if (data.success) {
+        setStatusMessage({
+          type: 'success',
+          text: !current ? 'Modo evento ativado: o público responde informando apenas nome e empresa.' : 'Modo evento desativado: a matrícula volta a ser exigida.'
+        });
+        fetchQuizzes();
+      } else {
+        setStatusMessage({ type: 'error', text: data.error || 'Não foi possível alterar o modo evento.' });
+      }
+    } catch {
+      setStatusMessage({ type: 'error', text: 'Erro ao alterar o modo evento.' });
+    }
+  };
+
   // Alternar se um questionário é Template
   const handleToggleTemplate = async (quizId: string, current: boolean) => {
     try {
@@ -1325,6 +1349,7 @@ function QuestionariosContent() {
                             <span className="min-w-0 flex-1">
                               <span className="block text-sm font-bold text-white truncate">{q.title}</span>
                               <span className="flex flex-wrap items-center gap-x-2 gap-y-1 mt-1 text-[11px] text-slate-400">
+                                {q.eventMode && <span className="rounded bg-amber-500/15 px-1.5 py-0.5 font-bold text-amber-300">Modo evento</span>}
                                 <span className={q.status === 'DRAFT' ? 'text-amber-300' : q.status === 'PUBLISHED' ? 'text-emerald-400' : 'text-slate-300'}>
                                   {q.status === 'DRAFT' ? 'Rascunho' : q.status === 'PUBLISHED' ? 'Publicada' : 'Encerrada'}
                                 </span>
@@ -1378,6 +1403,15 @@ function QuestionariosContent() {
                               <div className="rounded-lg bg-slate-900 p-2"><p className="text-slate-400">Taxa de aprovação</p><strong className="text-white">{attempts.length ? approvalRate.toLocaleString('pt-BR', {maximumFractionDigits: 1}) + '%' : '—'}</strong></div>
                             </div>
                             <p className="text-xs text-slate-300">{q.meeting?.topic ? 'Vinculada ao DDS: ' + q.meeting.topic : 'Avaliação autônoma'}{q.isTemplate ? ' · Formulário base' : ''}</p>
+                            {!q.meetingId && (
+                              <label className={`flex items-start gap-2.5 rounded-xl border p-3 cursor-pointer ${q.eventMode ? 'border-amber-400/60 bg-amber-500/10' : 'border-slate-700 bg-slate-900'}`}>
+                                <input type="checkbox" checked={Boolean(q.eventMode)} disabled={isSaving} onChange={() => handleToggleEventMode(q.id, Boolean(q.eventMode))} className="mt-0.5 accent-amber-500"/>
+                                <span className="text-xs">
+                                  <strong className={q.eventMode ? 'text-amber-200' : 'text-slate-100'}>Modo evento (público externo)</strong>
+                                  <span className="block text-slate-400 mt-0.5">Quem responde informa apenas <b>nome completo</b> e <b>empresa em que trabalha</b>. Sem matrícula, foto ou assinatura. Cada pessoa (nome + empresa) responde uma vez.</span>
+                                </span>
+                              </label>
+                            )}
                             {q.meetingId ? (
                               <button type="button" disabled={isSaving} onClick={() => handleDetachMeeting(q)} className="px-3 py-2 bg-slate-800 text-amber-200 text-xs rounded-lg disabled:opacity-50">Desvincular do DDS</button>
                             ) : attachingQuizId === q.id ? (

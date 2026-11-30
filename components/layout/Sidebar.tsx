@@ -6,7 +6,7 @@ import { usePathname, useSearchParams } from 'next/navigation';
 import { 
   LayoutDashboard, FileText, PlusCircle, Award, 
   Trophy, BookOpen, BarChart3, User, LogOut, 
-  ChevronRight, Shield, X, CheckSquare, CalendarDays, Contact
+  ChevronRight, Shield, X, CheckSquare, CalendarDays, Contact, PartyPopper
 } from 'lucide-react';
 import DdsLogo from '@/components/DdsLogo';
 import { useAuth } from '@/context/AuthContext';
@@ -83,6 +83,13 @@ export default function Sidebar({ isOpen, onClose, onOpenProfile }: SidebarProps
           icon: Trophy,
           badge: 'Live',
           active: pathname === '/admin/questionarios' && currentTab === 'RANKING'
+        },
+        {
+          label: 'Modo Evento',
+          href: '/admin/evento',
+          icon: PartyPopper,
+          badge: 'Novo',
+          active: pathname === '/admin/evento'
         },
         {
           label: 'Banco de Modelos NR',
