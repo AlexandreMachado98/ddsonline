@@ -4,6 +4,7 @@
 //  - GET ?id=...      dados do evento + placar calculado na hora (para o telão)
 //  - POST             cria o evento a partir das perguntas do CSV { title, questions }
 //  - PATCH            { id, action: 'finish' | 'reopen' } encerra (revela o vencedor) ou reabre
+//  - DELETE           { id } exclui um evento encerrado (perguntas e respostas juntas)
 
 import { NextResponse } from 'next/server';
 import prisma from '@/lib/prisma';
@@ -132,4 +133,22 @@ export async function PATCH(req: Request) {
     data: finishing ? { status: 'CLOSED', closedAt: new Date() } : { status: 'PUBLISHED', closedAt: null }
   });
   return NextResponse.json({ success: true, status: finishing ? 'CLOSED' : 'PUBLISHED' });
+}
+
+export async function DELETE(req: Request) {
+  const user = await getAuthenticatedUser(req);
+  if (!user) return json('Sessão inválida.', 401);
+  let body: any;
+  try { body = await req.json(); } catch { return json('JSON inválido.', 400); }
+  const { quiz, error } = await loadEvent(user, body?.id);
+  if (error) return error;
+  // Só eventos encerrados podem ser excluídos (evita apagar um evento ao vivo por engano).
+  if (quiz!.status !== 'CLOSED') return json('Encerre o evento antes de excluí-lo.', 400);
+  try {
+    await prisma.quiz.delete({ where: { id: quiz!.id } }); // remove também perguntas e respostas (cascade)
+    return NextResponse.json({ success: true });
+  } catch (err) {
+    console.error('Erro ao excluir evento:', err);
+    return json('Não foi possível excluir o evento.', 500);
+  }
 }

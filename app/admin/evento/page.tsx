@@ -9,7 +9,7 @@ import { useRouter, useSearchParams } from 'next/navigation';
 import { QRCodeSVG } from 'qrcode.react';
 import {
   ArrowLeft, CheckCircle2, Copy, Crown, Download, FileUp, Loader2, Maximize2, Minimize2,
-  PartyPopper, Play, QrCode, RotateCcw, Timer, Trophy, Users, X
+  PartyPopper, Play, QrCode, RotateCcw, Timer, Trash2, Trophy, Users, X
 } from 'lucide-react';
 import AppShell from '@/components/layout/AppShell';
 import { decodeCsvBytes, parseEventCsv, type EventCsvQuestion } from '@/lib/eventCsv';
@@ -92,6 +92,17 @@ function EventSetup() {
     } catch (e: any) { setError(e.message || 'Arquivo inválido.'); }
   };
 
+  const [deletingId, setDeletingId] = useState<string | null>(null);
+  const removeEvent = async (ev: EventListItem) => {
+    if (!window.confirm(`Excluir o evento "${ev.title}"?\n\nAs ${ev._count.questions} perguntas e as ${ev._count.attempts} respostas serão apagadas definitivamente. Essa ação não pode ser desfeita.`)) return;
+    setDeletingId(ev.id); setError('');
+    try {
+      await api('/api/eventos', { method: 'DELETE', body: JSON.stringify({ id: ev.id }) });
+      setEvents(list => list.filter(e => e.id !== ev.id));
+    } catch (e: any) { setError(e.message); }
+    finally { setDeletingId(null); }
+  };
+
   const downloadModel = () => {
     const blob = new Blob(['﻿' + CSV_MODEL], { type: 'text/csv;charset=utf-8' });
     const a = document.createElement('a');
@@ -167,6 +178,7 @@ function EventSetup() {
               </div>
               <span className={`rounded-full px-2.5 py-1 text-[10px] font-black uppercase ${ev.status === 'PUBLISHED' ? 'bg-emerald-100 text-emerald-700' : 'bg-slate-200 text-slate-600'}`}>{ev.status === 'PUBLISHED' ? 'Ao vivo' : 'Encerrado'}</span>
               <Link href={'/admin/evento?id=' + ev.id} className="rounded-lg bg-slate-900 px-3 py-2 text-xs font-extrabold text-white">{ev.status === 'PUBLISHED' ? 'Abrir telão' : 'Ver resultado'}</Link>
+              {ev.status !== 'PUBLISHED' && <button type="button" disabled={deletingId === ev.id} onClick={() => removeEvent(ev)} className="rounded-lg border border-red-200 px-2.5 py-2 text-xs font-bold text-red-600 hover:bg-red-50 inline-flex items-center gap-1.5 disabled:opacity-50" title="Excluir evento encerrado">{deletingId === ev.id ? <Loader2 size={13} className="animate-spin"/> : <Trash2 size={13}/>} Excluir</button>}
             </li>)}</ul>}
         </section>
       </div>
@@ -270,6 +282,13 @@ function LiveScreen({ id }: { id: string }) {
     try { await api('/api/eventos', { method: 'PATCH', body: JSON.stringify({ id, action: 'reopen' }) }); setShowFinal(false); await load(); }
     catch (e: any) { setError(e.message); } finally { setBusy(false); }
   };
+  const router = useRouter();
+  const removeEvent = async () => {
+    if (!event || !window.confirm(`Excluir o evento "${event.title}"?\n\nTodas as perguntas e as ${board.length} respostas serão apagadas definitivamente. Essa ação não pode ser desfeita.`)) return;
+    setBusy(true);
+    try { await api('/api/eventos', { method: 'DELETE', body: JSON.stringify({ id }) }); router.push('/admin/evento'); }
+    catch (e: any) { setError(e.message); setBusy(false); }
+  };
   const copy = () => { navigator.clipboard?.writeText(link); setCopied(true); setTimeout(() => setCopied(false), 2000); };
 
   const visible = board.slice(0, MAX_ROWS);
@@ -308,6 +327,7 @@ function LiveScreen({ id }: { id: string }) {
             : <>
               <button type="button" onClick={() => setShowFinal(true)} className="rounded-xl bg-amber-400 hover:bg-amber-300 text-slate-900 px-4 py-2.5 font-black inline-flex items-center gap-2"><Trophy size={17}/> Resultado final</button>
               {!fullscreen && <button type="button" disabled={busy} onClick={reopen} className="rounded-xl bg-white/10 hover:bg-white/20 px-3 py-2.5 font-bold inline-flex items-center gap-2"><RotateCcw size={16}/> Reabrir</button>}
+              {!fullscreen && <button type="button" disabled={busy} onClick={removeEvent} className="rounded-xl bg-red-500/20 hover:bg-red-500/30 text-red-200 px-3 py-2.5 font-bold inline-flex items-center gap-2" title="Excluir evento encerrado"><Trash2 size={16}/> Excluir</button>}
             </>}
         </div>
       </header>
