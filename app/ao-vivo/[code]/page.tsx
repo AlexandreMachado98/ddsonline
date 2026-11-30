@@ -5,8 +5,8 @@
 
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
-import { CheckCircle2, Hourglass, Loader2, LogIn, Trophy, XCircle } from 'lucide-react';
-import { OPTION_STYLES, OptionShape, TimerRing, useLiveState, useRemaining } from '@/components/liveQuizUi';
+import { CheckCircle2, Clock, Hourglass, Loader2, LogIn, Trophy, XCircle } from 'lucide-react';
+import { OPTION_STYLES, OptionShape, TimerRing, useLiveDisplay, useLiveState } from '@/components/liveQuizUi';
 
 type Me = {
   name: string; company: string; score: number; correctCount: number; streak: number; rank: number; players: number; totalQuestions: number;
@@ -92,10 +92,14 @@ function JoinForm({ code, onJoined }: { code: string; onJoined: (s: Stored) => v
 function Game({ code, stored, onLeave }: { code: string; stored: Stored; onLeave: () => void }) {
   const { state, error, serverNow } = useLiveState(code);
   const [me, setMe] = useState<Me | null>(null);
-  const [answeredIds, setAnsweredIds] = useState<Record<string, string>>({}); // questionId -> optionId
+  // Resultado local do envio de cada pergunta: 'sent' (aceita) ou 'late' (chegou depois do fim do tempo).
+  const [sent, setSent] = useState<Record<string, 'sent' | 'late'>>({});
   const [sending, setSending] = useState<string | null>(null);
   const [answerError, setAnswerError] = useState('');
-  const remaining = useRemaining(state?.phase === 'QUESTION' || state?.phase === 'COUNTDOWN' ? state.phaseEndsAt : null, serverNow);
+  // A pergunta abre no fim da contagem pelo relógio do servidor, sem esperar a próxima consulta.
+  const display = useLiveDisplay(state, serverNow);
+  const remaining = display.remaining;
+  const view = display.phase;
 
   const loadMe = useCallback(async () => {
     const r = await post(`/api/ao-vivo/${code}/eu`, { secret: stored.secret }).catch(() => null);
@@ -109,25 +113,31 @@ function Game({ code, stored, onLeave }: { code: string; stored: Stored; onLeave
   useEffect(() => { if (phaseKey) loadMe(); }, [phaseKey, loadMe]);
 
   const answer = async (questionId: string, optionId: string) => {
-    if (sending || answeredIds[questionId]) return;
+    if (sending || sent[questionId]) return;
     setSending(optionId); setAnswerError('');
     const r = await post(`/api/ao-vivo/${code}/responder`, { secret: stored.secret, questionId, optionId }).catch(() => null);
     setSending(null);
     if (!r) { setAnswerError('Sem conexão. Toque de novo.'); return; }
     if (r.status === 401) { onLeave(); return; }
-    if (r.ok || r.status === 409) {
-      setAnsweredIds(a => ({ ...a, [questionId]: optionId }));
-      if (!r.ok && !/já respondeu/i.test(r.data.error || '')) setAnswerError(r.data.error);
-      return;
-    }
-    setAnswerError(r.data.error || 'Não foi possível enviar.');
+    if (r.ok || /já respondeu/i.test(r.data.error || '')) { setSent(a => ({ ...a, [questionId]: 'sent' })); return; }
+    if (r.status === 409) { setSent(a => ({ ...a, [questionId]: 'late' })); return; } // tempo acabou / pergunta encerrada
+    setAnswerError(r.data.error || 'Não foi possível enviar. Toque de novo.');
   };
+
+  // Se a resposta foi aceita mas o resultado ainda não veio (envio no último instante), busca de novo.
+  const qid = state?.question?.id;
+  const needsRetry = Boolean(view && (view === 'REVEAL' || view === 'LEADERBOARD') && qid && sent[qid] === 'sent' && me?.currentQuestionId === qid && !me.lastAnswer);
+  useEffect(() => {
+    if (!needsRetry) return;
+    const t = window.setTimeout(loadMe, 1200);
+    return () => window.clearTimeout(t);
+  }, [needsRetry, loadMe]);
 
   if (!state) return <Shell>{error ? <p className="text-rose-200 font-bold">{error}</p> : <Loader2 className="animate-spin" size={32}/>}</Shell>;
   const first = (me?.name || stored.name).split(' ')[0];
   const footer = me && <p className="text-sm text-white/80 mt-2">{me.name} · <b className="text-white">{me.score} pts</b>{me.rank ? ` · ${me.rank}º de ${me.players}` : ''}</p>;
 
-  if (state.phase === 'LOBBY') return (
+  if (view === 'LOBBY') return (
     <Shell>
       <CheckCircle2 size={56} className="text-emerald-400"/>
       <h1 className="text-3xl font-black">Você está dentro, {first}!</h1>
@@ -137,7 +147,7 @@ function Game({ code, stored, onLeave }: { code: string; stored: Stored; onLeave
     </Shell>
   );
 
-  if (state.phase === 'COUNTDOWN') return (
+  if (view === 'COUNTDOWN') return (
     <Shell>
       <p className="text-xl font-black text-amber-300">Pergunta {state.questionIndex + 1} de {state.totalQuestions}</p>
       <p className="text-8xl font-black tabular-nums">{Math.max(1, Math.ceil(Math.max(0, remaining - 600) / 1000))}</p>
@@ -146,15 +156,30 @@ function Game({ code, stored, onLeave }: { code: string; stored: Stored; onLeave
     </Shell>
   );
 
-  if (state.phase === 'QUESTION' && state.question) {
+  if (view === 'QUESTION' && state.question) {
     const q = state.question;
-    const chosen = answeredIds[q.id] || (me?.currentQuestionId === q.id && me.answered ? 'sent' : '');
+    const chosen = sent[q.id] || (me?.currentQuestionId === q.id && me.answered ? 'sent' : '');
+    if (chosen === 'late') return (
+      <Shell>
+        <Clock size={52} className="text-rose-300"/>
+        <h1 className="text-2xl font-black">Sua resposta chegou depois do fim do tempo</h1>
+        <p className="text-slate-300">Ela não foi contada. Fique atento à próxima pergunta!</p>
+        {footer}
+      </Shell>
+    );
     if (chosen) return (
       <Shell>
         <Hourglass size={52} className="text-amber-300"/>
         <h1 className="text-2xl font-black">Resposta enviada!</h1>
         <p className="text-slate-300">Aguarde o tempo acabar para ver se acertou.</p>
-        {answerError && <p className="text-sm text-rose-200">{answerError}</p>}
+        {footer}
+      </Shell>
+    );
+    if (remaining <= 0) return (
+      <Shell>
+        <Clock size={52} className="text-amber-300"/>
+        <h1 className="text-2xl font-black">Tempo esgotado!</h1>
+        <p className="text-slate-300">Aguarde o gabarito no telão.</p>
         {footer}
       </Shell>
     );
@@ -185,15 +210,16 @@ function Game({ code, stored, onLeave }: { code: string; stored: Stored; onLeave
     );
   }
 
-  if (state.phase === 'REVEAL' || state.phase === 'LEADERBOARD') {
+  if (view === 'REVEAL' || view === 'LEADERBOARD') {
     const last = me?.lastAnswer;
     const questionMatches = me?.currentQuestionId === state.question?.id;
-    if (!me || !questionMatches) return <Shell><Loader2 className="animate-spin" size={32}/></Shell>;
+    if (!me || !questionMatches || needsRetry) return <Shell><Loader2 className="animate-spin" size={32}/><p className="text-slate-300">Conferindo sua resposta…</p></Shell>;
+    const wasLate = state.question && sent[state.question.id] === 'late';
     const tone = last?.correct ? 'bg-emerald-600' : last ? 'bg-rose-600' : 'bg-slate-700';
     return (
       <Shell tone={tone}>
         {last?.correct ? <CheckCircle2 size={64}/> : <XCircle size={64}/>}
-        <h1 className="text-4xl font-black">{last?.correct ? 'Correto!' : last ? 'Incorreto' : 'Tempo esgotado'}</h1>
+        <h1 className="text-4xl font-black">{last?.correct ? 'Correto!' : last ? 'Incorreto' : wasLate ? 'Resposta fora do tempo' : 'Sem resposta'}</h1>
         {last?.correct && <p className="text-3xl font-black tabular-nums">+{last.points}</p>}
         {me.streak >= 2 && last?.correct && <p className="rounded-full bg-white/20 px-3 py-1 text-sm font-black">🔥 {me.streak} acertos seguidos</p>}
         <div className="mt-3 rounded-2xl bg-black/20 px-5 py-4 w-full max-w-xs">
@@ -207,7 +233,7 @@ function Game({ code, stored, onLeave }: { code: string; stored: Stored; onLeave
     );
   }
 
-  if (state.phase === 'FINISHED') return (
+  if (view === 'FINISHED') return (
     <Shell>
       <Trophy size={64} className="text-amber-300"/>
       <h1 className="text-3xl font-black">Fim de jogo!</h1>

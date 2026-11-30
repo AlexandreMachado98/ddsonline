@@ -9,7 +9,7 @@ import { useSearchParams } from 'next/navigation';
 import { QRCodeSVG } from 'qrcode.react';
 import { ArrowLeft, CheckCircle2, ChevronRight, Crown, Loader2, Maximize2, Minimize2, Play, SkipForward, Square, Trophy, Users, X } from 'lucide-react';
 import EventPodium, { EVENT_KEYFRAMES } from '@/components/EventPodium';
-import { OPTION_STYLES, OptionShape, TimerRing, formatMs, liveJoinUrl, useLiveState, useRemaining, type LiveBoardRow, type LiveState } from '@/components/liveQuizUi';
+import { OPTION_STYLES, OptionShape, TimerRing, formatMs, liveJoinUrl, useLiveDisplay, useLiveState, type LiveBoardRow, type LivePhase, type LiveState } from '@/components/liveQuizUi';
 
 export default function LivePresenterPage() {
   return <Suspense fallback={<FullCenter><Loader2 className="animate-spin" size={36}/></FullCenter>}><Presenter/></Suspense>;
@@ -22,6 +22,8 @@ function FullCenter({ children }: { children: React.ReactNode }) {
 function Presenter() {
   const code = useSearchParams().get('code') || '';
   const { state, error, reload, serverNow } = useLiveState(code, { fresh: true });
+  // Fase mostrada agora: a pergunta abre sozinha no fim da contagem, pelo relógio do servidor.
+  const display = useLiveDisplay(state, serverNow);
   const [busy, setBusy] = useState(false);
   const [actionError, setActionError] = useState('');
   const [fullscreen, setFullscreen] = useState(false);
@@ -57,6 +59,7 @@ function Presenter() {
 
   const joinUrl = origin ? liveJoinUrl(origin, code) : '';
   const last = state.questionIndex >= state.totalQuestions - 1;
+  const view: LivePhase = display.phase || state.phase;
 
   return (
     <div ref={rootRef} className="min-h-screen bg-[radial-gradient(ellipse_at_top,_#1e1b4b,_#020617_70%)] text-white overflow-hidden flex flex-col">
@@ -80,17 +83,17 @@ function Presenter() {
       {(actionError || error) && <p className="mx-4 sm:mx-8 mt-2 rounded-lg bg-rose-500/20 px-3 py-2 text-sm text-rose-200">{actionError || error}</p>}
 
       <main className="flex-1 flex flex-col px-4 sm:px-8 py-5">
-        {state.phase === 'LOBBY' && <Lobby state={state} joinUrl={joinUrl} origin={origin} busy={busy} onStart={() => control('start')} onRemove={id => window.confirm('Remover este participante da partida?') && control('remove', { playerId: id })}/>}
-        {state.phase === 'COUNTDOWN' && <Countdown state={state} serverNow={serverNow}/>}
-        {(state.phase === 'QUESTION' || state.phase === 'REVEAL') && <QuestionView state={state} serverNow={serverNow}/>}
-        {state.phase === 'LEADERBOARD' && <Leaderboard rows={state.leaderboard || []} memory={ranksMemory}/>}
-        {state.phase === 'FINISHED' && <Leaderboard rows={state.leaderboard || []} memory={ranksMemory} final/>}
+        {view === 'LOBBY' && <Lobby state={state} joinUrl={joinUrl} origin={origin} busy={busy} onStart={() => control('start')} onRemove={id => window.confirm('Remover este participante da partida?') && control('remove', { playerId: id })}/>}
+        {view === 'COUNTDOWN' && <Countdown state={state} remaining={display.remaining}/>}
+        {(view === 'QUESTION' || view === 'REVEAL') && <QuestionView state={state} view={view} remaining={display.remaining}/>}
+        {view === 'LEADERBOARD' && <Leaderboard rows={state.leaderboard || []} memory={ranksMemory}/>}
+        {view === 'FINISHED' && <Leaderboard rows={state.leaderboard || []} memory={ranksMemory} final/>}
       </main>
 
       {/* Barra de comandos do apresentador */}
-      {state.phase !== 'LOBBY' && state.phase !== 'COUNTDOWN' && (
+      {view !== 'LOBBY' && view !== 'COUNTDOWN' && (
         <footer className="px-4 sm:px-8 pb-5 flex flex-wrap justify-end gap-3">
-          {state.phase === 'QUESTION' && <Btn onClick={() => control('close')} busy={busy} tone="ghost"><SkipForward size={18}/> Encerrar pergunta</Btn>}
+          {view === 'QUESTION' && <Btn onClick={() => control('close')} busy={busy} tone="ghost"><SkipForward size={18}/> Encerrar pergunta</Btn>}
           {state.phase === 'REVEAL' && <Btn onClick={() => control('leaderboard')} busy={busy} tone="ghost"><Trophy size={18}/> Ver placar</Btn>}
           {(state.phase === 'REVEAL' || state.phase === 'LEADERBOARD') && (
             <Btn onClick={() => control('next')} busy={busy}>{last ? <><Crown size={18}/> Resultado final</> : <>Próxima pergunta <ChevronRight size={18}/></>}</Btn>
@@ -151,8 +154,7 @@ function Lobby({ state, joinUrl, origin, busy, onStart, onRemove }: { state: Liv
   );
 }
 
-function Countdown({ state, serverNow }: { state: LiveState; serverNow: () => number }) {
-  const remaining = useRemaining(state.phaseEndsAt, serverNow);
+function Countdown({ state, remaining }: { state: LiveState; remaining: number }) {
   const n = Math.min(3, Math.ceil(Math.max(0, remaining - 600) / 1000));
   return (
     <div className="flex-1 grid place-items-center text-center">
@@ -164,17 +166,16 @@ function Countdown({ state, serverNow }: { state: LiveState; serverNow: () => nu
   );
 }
 
-function QuestionView({ state, serverNow }: { state: LiveState; serverNow: () => number }) {
-  const remaining = useRemaining(state.phase === 'QUESTION' ? state.phaseEndsAt : null, serverNow);
+function QuestionView({ state, view, remaining }: { state: LiveState; view: LivePhase; remaining: number }) {
   const q = state.question;
   if (!q) return <div className="flex-1 grid place-items-center"><Loader2 className="animate-spin"/></div>;
-  const reveal = state.phase === 'REVEAL' ? state.reveal : null;
-  const maxCount = Math.max(1, ...Object.values(reveal?.counts || {}));
+  const reveal = view === 'REVEAL' ? state.reveal : null;
+  const maxCount = Math.max(1, ...Object.values((reveal?.counts ?? {}) as Record<string, number>));
   return (
     <div className="flex-1 flex flex-col gap-5">
       <div className="flex items-center gap-5">
         <h2 className="flex-1 text-2xl sm:text-4xl lg:text-5xl font-black leading-tight">{q.text}</h2>
-        {state.phase === 'QUESTION'
+        {view === 'QUESTION'
           ? <TimerRing remainingMs={remaining} totalMs={state.questionSeconds * 1000} size={130}/>
           : <span className="rounded-2xl bg-emerald-500/20 text-emerald-200 px-4 py-3 font-black text-lg inline-flex items-center gap-2"><CheckCircle2/> Gabarito</span>}
       </div>

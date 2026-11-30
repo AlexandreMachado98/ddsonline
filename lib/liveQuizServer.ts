@@ -7,7 +7,7 @@ import prisma from '@/lib/prisma';
 import { ensureLiveQuizTables } from '@/lib/liveQuizSchema';
 import { eventParticipantKey } from '@/lib/competitionQuizLeague';
 import {
-  answerWindow, autoTransition, controlTransition, pointsFor, rankPlayers, randomLiveCode,
+  answerWindow, autoTransition, controlTransition, effectiveState, pointsFor, rankPlayers, randomLiveCode,
   type LiveAction, type LivePhase, type LiveSessionState, type PhasePatch
 } from '@/lib/liveQuiz';
 
@@ -97,7 +97,8 @@ export async function getPublicState(code: string) {
   const phase = s.phase as LivePhase;
   const total = s.quiz.questions.length;
   const question = s.quiz.questions.at(s.questionIndex);
-  const showQuestion = question && ['QUESTION', 'REVEAL', 'LEADERBOARD'].includes(phase);
+  // A pergunta já vai junto na contagem (sem gabarito), para o celular abri-la sozinho no fim da contagem.
+  const showQuestion = question && ['COUNTDOWN', 'QUESTION', 'REVEAL', 'LEADERBOARD'].includes(phase);
   const showAnswer = question && (phase === 'REVEAL' || phase === 'LEADERBOARD');
 
   let reveal: null | { correctOptionId: string | null; counts: Record<string, number>; explanation: string | null } = null;
@@ -118,7 +119,7 @@ export async function getPublicState(code: string) {
   const board = phase === 'LEADERBOARD' || phase === 'FINISHED' ? await leaderboard(s.id) : null;
 
   return {
-    code: s.code, title: s.quiz.title, phase, questionIndex: s.questionIndex, totalQuestions: total,
+    code: s.code, title: s.quiz.title, version: s.version, phase, questionIndex: s.questionIndex, totalQuestions: total,
     questionSeconds: s.questionSeconds, phaseStartedAt: s.phaseStartedAt, phaseEndsAt: s.phaseEndsAt,
     serverTime: new Date().toISOString(), playerCount: players, answeredCount: phase === 'QUESTION' || showAnswer ? answered : 0,
     question: showQuestion ? { id: question!.id, text: question!.text, options: question!.options.map(o => ({ id: o.id, text: o.text })) } : null,
@@ -227,7 +228,9 @@ export async function controlSession(code: string, action: LiveAction | 'remove'
     await prisma.livePlayer.updateMany({ where: { id: extra.playerId, sessionId: s.id }, data: { removed: true } });
     return;
   }
-  const patch = controlTransition(toState(s), action, s.quiz.questions.length, new Date());
+  const now = new Date();
+  // "Encerrar pergunta" logo após a contagem vale mesmo que a abertura ainda não tenha sido gravada.
+  const patch = controlTransition(effectiveState(toState(s), now), action, s.quiz.questions.length, now);
   if ('error' in patch) throw new LiveError(patch.error, 409);
   if (!(await applyPatch(s, patch))) throw new LiveError('A sala mudou ao mesmo tempo. Tente de novo.', 409);
   // Partida terminada: o evento passa a constar como encerrado (e pode ser excluído).

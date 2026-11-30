@@ -15,7 +15,7 @@ export type LivePhase = 'LOBBY' | 'COUNTDOWN' | 'QUESTION' | 'REVEAL' | 'LEADERB
 export type LiveAction = 'start' | 'close' | 'leaderboard' | 'next' | 'finish';
 
 export const COUNTDOWN_MS = 4000;          // "Pergunta 1 · 3, 2, 1"
-export const ANSWER_GRACE_MS = 500;        // tolerância de rede após o fim do cronômetro
+export const ANSWER_GRACE_MS = 1500;       // tolerância de rede (4G/Wi-Fi de evento) após o fim do cronômetro
 export const MAX_POINTS = 1000;
 export const MIN_POINTS = 500;
 export const QUESTION_SECONDS_OPTIONS = [10, 20, 30, 60] as const;
@@ -97,8 +97,22 @@ export function controlTransition(s: LiveSessionState, action: LiveAction, total
   }
 }
 
+/**
+ * Estado "efetivo" num instante: se a contagem já terminou, a pergunta está aberta mesmo que ninguém
+ * tenha gravado a transição ainda. Os celulares fazem a mesma conta, então todos abrem a pergunta juntos
+ * no fim da contagem, sem esperar a próxima consulta.
+ */
+export function effectiveState(s: LiveSessionState, now: Date): LiveSessionState {
+  if (s.phase === 'COUNTDOWN' && s.phaseEndsAt && now.getTime() >= s.phaseEndsAt.getTime()) {
+    const p = questionPatch(s.questionIndex, s.phaseEndsAt, s.questionSeconds);
+    return { ...s, phase: p.phase, phaseStartedAt: p.phaseStartedAt, phaseEndsAt: p.phaseEndsAt };
+  }
+  return s;
+}
+
 /** Uma resposta só vale na pergunta aberta, dentro do tempo (com tolerância). */
-export function answerWindow(s: LiveSessionState, questionIndex: number, now: Date): { ok: true; elapsedMs: number } | { ok: false; error: string } {
+export function answerWindow(raw: LiveSessionState, questionIndex: number, now: Date): { ok: true; elapsedMs: number } | { ok: false; error: string } {
+  const s = effectiveState(raw, now);
   if (s.phase !== 'QUESTION' || s.questionIndex !== questionIndex) return { ok: false, error: 'Esta pergunta já foi encerrada.' };
   if (s.phaseEndsAt && now.getTime() > s.phaseEndsAt.getTime() + ANSWER_GRACE_MS) return { ok: false, error: 'O tempo acabou.' };
   const elapsedMs = Math.max(0, now.getTime() - s.phaseStartedAt.getTime());

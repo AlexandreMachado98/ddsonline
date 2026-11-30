@@ -7,7 +7,7 @@ import React, { useCallback, useEffect, useRef, useState } from 'react';
 export type LivePhase = 'LOBBY' | 'COUNTDOWN' | 'QUESTION' | 'REVEAL' | 'LEADERBOARD' | 'FINISHED';
 export type LiveBoardRow = { id: string; rank: number; name: string; company: string; score: number; correctCount: number; correctTimeMs: number };
 export type LiveState = {
-  code: string; title: string; phase: LivePhase; questionIndex: number; totalQuestions: number; questionSeconds: number;
+  code: string; title: string; version: number; phase: LivePhase; questionIndex: number; totalQuestions: number; questionSeconds: number;
   phaseStartedAt: string; phaseEndsAt: string | null; serverTime: string; playerCount: number; answeredCount: number;
   question: { id: string; text: string; options: { id: string; text: string }[] } | null;
   reveal: { correctOptionId: string | null; counts: Record<string, number>; explanation: string | null } | null;
@@ -31,26 +31,69 @@ export function OptionShape({ index, size = 28 }: { index: number; size?: number
 }
 
 /**
- * Consulta o estado da sala a cada `intervalMs` e mede a diferença entre o relógio do aparelho e o do servidor,
- * para o cronômetro ficar certo mesmo com o relógio do celular errado.
+ * Relógio do servidor no aparelho. Mede a diferença com uma rota sem cache (/api/ao-vivo/tempo),
+ * em várias amostras, e fica com a de menor tempo de ida e volta (a mais precisa).
+ * Não usa o horário que vem no estado da sala, porque ele pode vir do cache com até 1 s de atraso.
+ */
+export function useServerClock() {
+  const offset = useRef(0);
+  const samples = useRef<{ rtt: number; offset: number; at: number }[]>([]);
+
+  const sample = useCallback(async () => {
+    try {
+      const sentAt = Date.now();
+      const res = await fetch(`/api/ao-vivo/tempo?t=${sentAt}`, { cache: 'no-store' });
+      const data = await res.json();
+      const receivedAt = Date.now();
+      if (typeof data?.now !== 'number') return;
+      const rtt = receivedAt - sentAt;
+      samples.current = [...samples.current.filter(x => receivedAt - x.at < 120000), { rtt, offset: data.now - (sentAt + receivedAt) / 2, at: receivedAt }].slice(-8);
+      offset.current = samples.current.reduce((best, x) => (x.rtt < best.rtt ? x : best)).offset;
+    } catch { /* sem rede: mantém a última medida */ }
+  }, []);
+
+  const sync = useCallback(async () => {
+    for (let i = 0; i < 3; i++) {
+      await sample();
+      await new Promise(r => setTimeout(r, 250));
+    }
+  }, [sample]);
+
+  useEffect(() => {
+    sync();
+    const timer = window.setInterval(sample, 20000);
+    const onVisible = () => { if (document.visibilityState === 'visible') { samples.current = []; sync(); } };
+    document.addEventListener('visibilitychange', onVisible);
+    window.addEventListener('online', onVisible);
+    return () => { window.clearInterval(timer); document.removeEventListener('visibilitychange', onVisible); window.removeEventListener('online', onVisible); };
+  }, [sync, sample]);
+
+  return useCallback(() => Date.now() + offset.current, []);
+}
+
+/**
+ * Consulta o estado da sala a cada `intervalMs`.
+ * - Ignora respostas mais antigas que a última recebida (versão menor): o cache pode devolvê-las fora de ordem.
+ * - Volta a consultar na hora quando o app/aba volta do segundo plano ou a rede volta.
  */
 export function useLiveState(code: string, { fresh = false, intervalMs = 1000 } = {}) {
   const [state, setState] = useState<LiveState | null>(null);
   const [error, setError] = useState('');
-  const offset = useRef(0);
   const inFlight = useRef(false);
+  const lastVersion = useRef(-1);
+  const serverNow = useServerClock();
 
   const load = useCallback(async () => {
     if (inFlight.current) return;
     inFlight.current = true;
     try {
-      const sentAt = Date.now();
-      const res = await fetch(`/api/ao-vivo/${encodeURIComponent(code)}${fresh ? `?t=${sentAt}` : ''}`, { cache: 'no-store' });
+      const res = await fetch(`/api/ao-vivo/${encodeURIComponent(code)}${fresh ? `?t=${Date.now()}` : ''}`, { cache: 'no-store' });
       const data = await res.json().catch(() => ({}));
       if (!res.ok || !data.success) { setError(data.error || 'Sem conexão com a sala.'); return; }
-      const receivedAt = Date.now();
-      offset.current = new Date(data.state.serverTime).getTime() - (sentAt + receivedAt) / 2;
-      setState(data.state);
+      const next: LiveState = data.state;
+      if (next.version < lastVersion.current) return; // resposta atrasada do cache: descarta
+      lastVersion.current = next.version;
+      setState(next);
       setError('');
     } catch {
       setError('Sem conexão. Tentando de novo…');
@@ -62,25 +105,34 @@ export function useLiveState(code: string, { fresh = false, intervalMs = 1000 } 
   useEffect(() => {
     load();
     const timer = window.setInterval(load, intervalMs);
-    return () => window.clearInterval(timer);
+    const onVisible = () => { if (document.visibilityState === 'visible') load(); };
+    document.addEventListener('visibilitychange', onVisible);
+    window.addEventListener('online', onVisible);
+    return () => { window.clearInterval(timer); document.removeEventListener('visibilitychange', onVisible); window.removeEventListener('online', onVisible); };
   }, [load, intervalMs]);
 
-  const serverNow = useCallback(() => Date.now() + offset.current, []);
   return { state, error, reload: load, serverNow };
 }
 
-/** Milissegundos restantes até `endsAt`, atualizado várias vezes por segundo. */
-export function useRemaining(endsAt: string | null | undefined, serverNow: () => number) {
-  const [remaining, setRemaining] = useState(0);
+/**
+ * O que mostrar agora, calculado no aparelho pelo relógio do servidor:
+ * no fim da contagem a pergunta abre sozinha (sem esperar a próxima consulta), com o mesmo
+ * horário de fechamento que o servidor usa para aceitar respostas.
+ */
+export function useLiveDisplay(state: LiveState | null, serverNow: () => number) {
+  const [now, setNow] = useState(() => serverNow());
   useEffect(() => {
-    if (!endsAt) { setRemaining(0); return; }
-    const end = new Date(endsAt).getTime();
-    const tick = () => setRemaining(Math.max(0, end - serverNow()));
-    tick();
-    const timer = window.setInterval(tick, 100);
+    const timer = window.setInterval(() => setNow(serverNow()), 100);
     return () => window.clearInterval(timer);
-  }, [endsAt, serverNow]);
-  return remaining;
+  }, [serverNow]);
+  if (!state) return { phase: null as LivePhase | null, endsAt: 0, remaining: 0, totalMs: 0 };
+  const ends = state.phaseEndsAt ? new Date(state.phaseEndsAt).getTime() : 0;
+  if (state.phase === 'COUNTDOWN' && ends && now >= ends) {
+    const qEnds = ends + state.questionSeconds * 1000;
+    return { phase: 'QUESTION' as LivePhase, endsAt: qEnds, remaining: Math.max(0, qEnds - now), totalMs: state.questionSeconds * 1000 };
+  }
+  const totalMs = state.phase === 'QUESTION' ? state.questionSeconds * 1000 : ends ? ends - new Date(state.phaseStartedAt).getTime() : 0;
+  return { phase: state.phase, endsAt: ends, remaining: ends ? Math.max(0, ends - now) : 0, totalMs };
 }
 
 export function TimerRing({ remainingMs, totalMs, size = 120 }: { remainingMs: number; totalMs: number; size?: number }) {
