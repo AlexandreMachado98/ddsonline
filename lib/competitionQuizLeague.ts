@@ -21,11 +21,34 @@ export type CompetitionMode = typeof COMPETITION_MODES[number];
 export const isQuizLeague = (mode: unknown) => mode === 'QUIZ_PONTOS_CORRIDOS';
 export const SPEED_THRESHOLD_SECONDS = 90;
 
+/** Normaliza nome/empresa para identificar o mesmo participante (sem acentos, caixa ou espaços extras). */
+export function normalizeIdentityPart(value: string) {
+  return value.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/\s+/g, ' ').trim();
+}
+
+/** Chave do participante de questionário em modo evento (sem matrícula): nome + empresa. */
+export function eventParticipantKey(name: string, company: string) {
+  return 'EV:' + normalizeIdentityPart(name) + '|' + normalizeIdentityPart(company);
+}
+export const isEventKey = (key: string) => key.startsWith('EV:');
+
+/** Identificador do participante: matrícula, ou nome + empresa quando o questionário está em modo evento. */
+export function participantKey(a: { participantRegistration: string | null; participantName: string | null; participantDoc?: string | null; eventMode?: boolean }) {
+  const registration = a.participantRegistration?.trim();
+  if (registration) return registration;
+  if (!a.eventMode) return null; // respostas antigas sem matrícula não entram na competição
+  const name = a.participantName?.trim();
+  const company = a.participantDoc?.trim();
+  return name && company ? eventParticipantKey(name, company) : null;
+}
+
 export type LeagueAttempt = {
   id: string;
   quizId: string;
   participantName: string | null;
   participantRegistration: string | null;
+  participantDoc?: string | null; // empresa (modo evento) ou função
+  eventMode?: boolean;
   submittedAt: Date;
   timeSpentSeconds: number | null;
   answers: { correct: boolean }[];
@@ -42,7 +65,7 @@ export type LeagueWeights = {
 export function firstAttempts<T extends LeagueAttempt>(attempts: T[]): T[] {
   const first = new Map<string, T>();
   for (const attempt of attempts) {
-    const registration = attempt.participantRegistration?.trim();
+    const registration = participantKey(attempt);
     if (!registration) continue;
     const key = registration + ':' + attempt.quizId;
     const previous = first.get(key);
@@ -54,8 +77,10 @@ export function firstAttempts<T extends LeagueAttempt>(attempts: T[]): T[] {
 /** Gera os eventos de pontuação da competição em modo pontos corridos. */
 export function buildQuizLeagueEvents(competition: LeagueWeights, attempts: LeagueAttempt[]) {
   return firstAttempts(attempts).flatMap(a => {
-    const registration = a.participantRegistration!.trim();
+    const registration = participantKey(a)!;
     const name = a.participantName?.trim() || 'Colaborador';
+    // Em modo evento o campo participantDoc guarda a empresa do participante.
+    const company = isEventKey(registration) ? (a.participantDoc?.trim() || null) : null;
     const sourceId = registration + ':' + a.quizId;
     const correctAnswers = a.answers.filter(x => x.correct).length;
     const totalQuestions = a.answers.length;
@@ -66,7 +91,7 @@ export function buildQuizLeagueEvents(competition: LeagueWeights, attempts: Leag
       {
         ...base, type: 'QUIZ_PARTICIPATION' as const,
         points: competition.quizParticipationPoints,
-        details: { quizId: a.quizId, date: submittedAt, correctAnswers, totalQuestions, timeSpentSeconds: time, mode: 'QUIZ_PONTOS_CORRIDOS' }
+        details: { quizId: a.quizId, date: submittedAt, correctAnswers, totalQuestions, timeSpentSeconds: time, company, mode: 'QUIZ_PONTOS_CORRIDOS' }
       },
       {
         ...base, type: 'QUIZ_PERFORMANCE' as const,
@@ -88,9 +113,10 @@ export type LeagueStats = {
   totalTimeSeconds: number;
   missingTime: number;
   lastSubmittedAt: string | null;
+  company: string | null;
 };
 
-export const emptyLeagueStats = (): LeagueStats => ({ correctAnswers: 0, totalQuestions: 0, totalTimeSeconds: 0, missingTime: 0, lastSubmittedAt: null });
+export const emptyLeagueStats = (): LeagueStats => ({ correctAnswers: 0, totalQuestions: 0, totalTimeSeconds: 0, missingTime: 0, lastSubmittedAt: null, company: null });
 
 /** Acumula as estatísticas de desempate a partir do evento de participação. */
 export function addLeagueStats(stats: LeagueStats, details: any) {
@@ -99,6 +125,7 @@ export function addLeagueStats(stats: LeagueStats, details: any) {
   stats.totalQuestions += Number(details.totalQuestions) || 0;
   const time = Number(details.timeSpentSeconds);
   if (Number.isFinite(time) && time > 0) stats.totalTimeSeconds += time; else stats.missingTime += 1;
+  if (typeof details.company === 'string' && details.company) stats.company = details.company;
   if (typeof details.date === 'string' && (!stats.lastSubmittedAt || details.date > stats.lastSubmittedAt)) stats.lastSubmittedAt = details.date;
   return stats;
 }

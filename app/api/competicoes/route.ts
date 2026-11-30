@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server';
 import prisma from '@/lib/prisma';
 import { getAuthenticatedUser } from '@/lib/auth';
 import { ensureCompetitionBonusTables } from '@/lib/competitionBonusSchema';
+import { quizzesInEventMode } from '@/lib/quizEventMode';
 import { COMPETITION_MODES, addLeagueStats, buildQuizLeagueEvents, emptyLeagueStats, isQuizLeague, sortQuizLeague } from '@/lib/competitionQuizLeague';
 
 export const dynamic = 'force-dynamic';
@@ -22,21 +23,22 @@ async function refreshCompetitionEvents(competition: any) {
 
   if (isQuizLeague(competition.mode)) {
     // Pontos corridos: somente questionários, pontos por acerto, primeira tentativa de cada colaborador.
+    // Inclui respostas sem matrícula: as de questionários em modo evento são identificadas por nome + empresa.
     const leagueAttempts = await prisma.quizAttempt.findMany({
       where: {
         submittedAt: { gte: start, lte: end },
-        participantRegistration: { not: null, notIn: [''] },
         OR: [
           { quiz: { meeting: { companyId: competition.companyId } } },
           { quiz: { creator: { companyId: competition.companyId } } }
         ]
       },
       select: {
-        id: true, quizId: true, participantName: true, participantRegistration: true,
+        id: true, quizId: true, participantName: true, participantRegistration: true, participantDoc: true,
         submittedAt: true, timeSpentSeconds: true, answers: { select: { correct: true } }
       }
     });
-    const leagueEvents = buildQuizLeagueEvents(competition, leagueAttempts as any);
+    const eventQuizIds = await quizzesInEventMode([...new Set(leagueAttempts.map((a: any) => a.quizId as string))]);
+    const leagueEvents = buildQuizLeagueEvents(competition, leagueAttempts.map((a: any) => ({ ...a, eventMode: eventQuizIds.has(a.quizId) })));
     await prisma.$transaction([
       prisma.competitionEvent.deleteMany({ where: { competitionId: competition.id } }),
       ...(leagueEvents.length ? [prisma.competitionEvent.createMany({ data: leagueEvents, skipDuplicates: true })] : [])

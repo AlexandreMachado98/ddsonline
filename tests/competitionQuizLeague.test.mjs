@@ -78,3 +78,19 @@ test('bônus de rapidez opcional e soma de vários questionários', () => {
   assert.equal(r[0].totalPoints, 89);
   assert.equal(r[0].league.totalTimeSeconds, 200);
 });
+
+test('modo evento: identifica por nome + empresa, sem matrícula', () => {
+  const ev = (id, name, company, ok, time, at, eventMode = true) => ({ id, quizId: 'q1', participantName: name, participantRegistration: null, participantDoc: company, eventMode, submittedAt: new Date(at), timeSpentSeconds: time, answers: ans(ok, 5) });
+  const events = buildQuizLeagueEvents(comp, [
+    ev('a', 'João da Silva', 'Suzano', 4, 100, '2026-11-30T10:00:00Z'),
+    ev('b', 'joão  da silva', 'SUZANO ', 5, 50, '2026-11-30T10:10:00Z'), // mesma pessoa, 2ª tentativa: ignorada
+    ev('c', 'Maria Souza', 'AM TST', 4, 80, '2026-11-30T10:02:00Z'),
+    ev('d', 'Antigo Sem Matrícula', 'Operador', 5, 30, '2026-11-30T10:03:00Z', false) // fora do modo evento: não entra
+  ]);
+  const people = new Set(events.map(e => e.participantRegistration));
+  assert.equal(people.size, 2);
+  const joao = events.find(e => e.type === 'QUIZ_PERFORMANCE' && e.participantName === 'João da Silva');
+  assert.equal(joao.points, 40);
+  const part = events.find(e => e.type === 'QUIZ_PARTICIPATION' && e.participantName === 'Maria Souza');
+  assert.equal(part.details.company, 'AM TST');
+});

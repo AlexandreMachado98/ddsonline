@@ -7,11 +7,14 @@ type Participant = {
   registration: string; name: string; totalPoints: number;
   ddsParticipations: number; quizParticipations: number; performancePoints: number; speedPoints: number;
   bonusPoints?: number; bonus?: Record<string, { quantity: number; points: number }>;
-  league?: { correctAnswers: number; totalQuestions: number; totalTimeSeconds: number; missingTime: number; lastSubmittedAt: string | null };
+  league?: { correctAnswers: number; totalQuestions: number; totalTimeSeconds: number; missingTime: number; lastSubmittedAt: string | null; company?: string | null };
   tiebreak?: string | null;
 };
 type CompetitionMode = 'GERAL' | 'QUIZ_PONTOS_CORRIDOS';
 const isLeague = (c: { mode?: string }) => c.mode === 'QUIZ_PONTOS_CORRIDOS';
+// Participantes de questionários em modo evento não têm matrícula: são identificados por nome + empresa.
+const isEventKey = (registration: string) => registration.startsWith('EV:');
+const identityLabel = (p: Participant) => isEventKey(p.registration) ? (p.league?.company ? `Empresa ${p.league.company}` : 'Sem matrícula') : `Matrícula ${p.registration}`;
 
 /** 754 s -> "12min34s" */
 function formatDuration(seconds: number) {
@@ -488,7 +491,7 @@ export default function CompetitionManager() {
             </div>
             <div className="mt-3 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-[11px] text-amber-900 space-y-1">
               <p className="font-extrabold">Como funciona</p>
-              <p>• Contam todos os questionários respondidos com matrícula no período. Presença em DDS não pontua.</p>
+              <p>• Contam os questionários respondidos com matrícula no período e os questionários em <b>modo evento</b> (nome + empresa, sem matrícula). Presença em DDS não pontua.</p>
               <p>• Vale a <b>primeira tentativa</b> de cada pessoa em cada questionário — refazer não muda a nota.</p>
               <p>• Desempate, nesta ordem: <b>1)</b> mais acertos · <b>2)</b> menor tempo total de resposta · <b>3)</b> mais questionários respondidos · <b>4)</b> quem concluiu primeiro.</p>
             </div>
@@ -529,7 +532,7 @@ export default function CompetitionManager() {
               <div><div className="flex flex-wrap items-center gap-2">{editingId === comp.id ? <form className="flex flex-wrap items-center gap-2" onSubmit={e => { e.preventDefault(); updateCompetition(comp.id, { name: editingName }); }}><input autoFocus maxLength={120} value={editingName} onChange={e => setEditingName(e.target.value)} className="min-w-[220px] rounded-lg border border-slate-300 px-3 py-2 text-sm font-bold" aria-label="Novo nome da competição"/><button disabled={saving || !editingName.trim()} className="rounded-lg bg-emerald-600 p-2 text-white" title="Salvar nome"><Check size={16}/></button><button type="button" onClick={() => { setEditingId(null); setEditingName(''); }} className="rounded-lg border border-slate-200 p-2 text-slate-600" title="Cancelar edição"><X size={16}/></button></form> : <><h3 className="font-black text-slate-900 text-lg">{comp.name}</h3><button type="button" onClick={() => { setEditingId(comp.id); setEditingName(comp.name); }} className="rounded-lg border border-slate-200 p-1.5 text-slate-500" title="Editar nome da competição"><Pencil size={14}/></button></>}{isLeague(comp) && <span className="rounded-full bg-indigo-100 px-2.5 py-1 text-[10px] font-black uppercase text-indigo-700 inline-flex items-center gap-1"><ListChecks size={11}/> Pontos corridos · questionários</span>}<span className={`rounded-full px-2.5 py-1 text-[10px] font-black uppercase ${comp.status === 'ACTIVE' ? 'bg-emerald-100 text-emerald-700' : comp.status === 'FINISHED' ? 'bg-slate-200 text-slate-700' : 'bg-amber-100 text-amber-700'}`}>{statusLabels[comp.status]}</span></div>{comp.description && <p className="text-sm text-slate-500 mt-1">{comp.description}</p>}<p className="text-xs text-slate-500 mt-2 flex items-center gap-2"><CalendarDays size={13}/>{new Date(comp.startDate).toLocaleDateString('pt-BR')} até {new Date(comp.endDate).toLocaleDateString('pt-BR')}</p></div>
               <div className="flex flex-wrap gap-2"><button type="button" onClick={() => setScoringOpen(o => ({ ...o, [comp.id]: !o[comp.id] }))} className={`rounded-xl border px-4 py-2.5 text-xs font-extrabold inline-flex items-center gap-2 ${scoringOpen[comp.id] ? 'border-amber-300 bg-amber-50 text-amber-800' : 'border-slate-200 bg-white text-slate-700'}`}><SlidersHorizontal size={14}/> Pontos extras e pesos</button>{comp.status === 'ACTIVE' && <button type="button" onClick={() => finishCompetition(comp.id)} className="rounded-xl bg-slate-900 px-4 py-2.5 text-xs font-extrabold text-white">Encerrar competição</button>}{comp.status === 'FINISHED' && <button type="button" disabled={saving} onClick={() => { if (window.confirm('Deseja reabrir esta competição? Ela voltará para Em andamento e manterá o período e os critérios configurados.')) updateCompetition(comp.id, { status: 'ACTIVE' }); }} className="rounded-xl bg-emerald-600 hover:bg-emerald-700 px-4 py-2.5 text-xs font-extrabold text-white inline-flex items-center gap-2 disabled:opacity-60"><RotateCcw size={14}/> Reabrir competição</button>}</div>
             </div>
-            {winner && <div className="px-5 py-3 bg-amber-50 border-b border-amber-100 flex items-center gap-3"><Crown className="text-amber-600" size={22}/><div><p className="text-[10px] font-black uppercase tracking-wider text-amber-700">Grande vencedor</p><p className="font-black text-slate-900">{winner.name} · Matrícula {winner.registration} · {winner.totalPoints} pontos{isLeague(comp) && winner.league ? ` · ${winner.league.correctAnswers} acertos em ${formatDuration(winner.league.totalTimeSeconds)}` : ''}</p></div></div>}
+            {winner && <div className="px-5 py-3 bg-amber-50 border-b border-amber-100 flex items-center gap-3"><Crown className="text-amber-600" size={22}/><div><p className="text-[10px] font-black uppercase tracking-wider text-amber-700">Grande vencedor</p><p className="font-black text-slate-900">{winner.name} · {identityLabel(winner)} · {winner.totalPoints} pontos{isLeague(comp) && winner.league ? ` · ${winner.league.correctAnswers} acertos em ${formatDuration(winner.league.totalTimeSeconds)}` : ''}</p></div></div>}
             {scoringOpen[comp.id] && <ScoringPanel comp={comp} onChanged={reload} onError={setError}/>}
             <div className="p-4 sm:p-5">
               <div className="flex items-center gap-2 mb-3 text-xs font-black uppercase tracking-wider text-slate-500"><Users size={14}/> Classificação geral</div>
@@ -622,14 +625,14 @@ function LeagueTable({ comp, expanded, onToggle }: { comp: Competition; expanded
   return (
     <div className="overflow-x-auto"><table className="w-full text-left text-sm">
       <thead><tr className="text-[10px] uppercase tracking-wider text-slate-500 border-b border-slate-200">
-        <th className="py-2 pr-3">Pos.</th><th className="py-2 pr-3">Colaborador</th><th className="py-2 pr-3">Matrícula</th>
+        <th className="py-2 pr-3">Pos.</th><th className="py-2 pr-3">Participante</th><th className="py-2 pr-3">Empresa / Matrícula</th>
         <th className="py-2 pr-3">Questionários</th><th className="py-2 pr-3">Acertos</th><th className="py-2 pr-3">Tempo total</th>
         <th className="py-2 text-right">Pontos</th>
       </tr></thead>
       <tbody>{comp.leaderboard.map((p, i) => {
         const key = comp.id + ':' + p.registration;
         const isOpen = !!expanded[key];
-        const l = p.league || { correctAnswers: 0, totalQuestions: 0, totalTimeSeconds: 0, missingTime: 0, lastSubmittedAt: null };
+        const l = p.league || { correctAnswers: 0, totalQuestions: 0, totalTimeSeconds: 0, missingTime: 0, lastSubmittedAt: null, company: null };
         const accuracy = l.totalQuestions ? Math.round((l.correctAnswers / l.totalQuestions) * 100) : 0;
         return <React.Fragment key={p.registration}>
           <tr className={`border-b border-slate-100 last:border-0 ${i < 3 ? 'bg-amber-50/40' : ''}`}>
@@ -640,7 +643,7 @@ function LeagueTable({ comp, expanded, onToggle }: { comp: Competition; expanded
               </button>
               {p.tiebreak && <span className="ml-2 rounded-full bg-indigo-50 border border-indigo-200 px-2 py-0.5 text-[10px] font-bold text-indigo-700 whitespace-nowrap">{TIEBREAK_LABELS[p.tiebreak] || p.tiebreak}</span>}
             </td>
-            <td className="py-3 pr-3 font-mono text-slate-600">{p.registration}</td>
+            <td className="py-3 pr-3 text-slate-600">{isEventKey(p.registration) ? (l.company || '—') : <span className="font-mono">{p.registration}</span>}</td>
             <td className="py-3 pr-3">{p.quizParticipations}</td>
             <td className="py-3 pr-3"><b>{l.correctAnswers}</b><span className="text-slate-400">/{l.totalQuestions}</span> <span className="text-[10px] text-slate-400">({accuracy}%)</span></td>
             <td className="py-3 pr-3 whitespace-nowrap"><span className="inline-flex items-center gap-1"><Timer size={13} className="text-slate-400"/>{formatDuration(l.totalTimeSeconds)}</span>{l.missingTime > 0 && <span className="block text-[10px] text-red-500" title="Questionários sem tempo registrado ficam atrás no desempate por tempo">{l.missingTime} sem tempo</span>}</td>
