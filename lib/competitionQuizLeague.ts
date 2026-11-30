@@ -157,3 +157,39 @@ export function sortQuizLeague<T extends Rankable>(participants: T[]): (T & { ti
     return { ...p, tiebreak };
   });
 }
+
+// ---------------------------------------------------------------------------
+// Placar de um evento (um questionário em modo evento), calculado na hora sem gravar nada.
+
+export const EVENT_POINTS_PER_CORRECT = 10;
+
+export type EventStanding = {
+  key: string;
+  name: string;
+  company: string | null;
+  totalPoints: number;
+  quizParticipations: number;
+  league: LeagueStats;
+  tiebreak: string | null;
+  submittedAt: string | null;
+};
+
+export function buildEventLeaderboard(attempts: LeagueAttempt[], pointsPerCorrect = EVENT_POINTS_PER_CORRECT): EventStanding[] {
+  const weights = { id: 'event', quizPerformancePoints: pointsPerCorrect, quizParticipationPoints: 0, quizSpeedPoints: 0 };
+  const people = new Map<string, Omit<EventStanding, 'tiebreak'>>();
+  for (const e of buildQuizLeagueEvents(weights, attempts)) {
+    const p = people.get(e.participantRegistration) || {
+      key: e.participantRegistration, name: e.participantName, company: null,
+      totalPoints: 0, quizParticipations: 0, league: emptyLeagueStats(), submittedAt: null
+    };
+    p.totalPoints += e.points;
+    if (e.type === 'QUIZ_PARTICIPATION') {
+      p.quizParticipations += 1;
+      addLeagueStats(p.league, e.details);
+      p.company = p.league.company;
+      p.submittedAt = p.league.lastSubmittedAt;
+    }
+    people.set(e.participantRegistration, p);
+  }
+  return sortQuizLeague([...people.values()]);
+}
