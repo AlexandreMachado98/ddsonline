@@ -2,7 +2,7 @@
 
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
-  CalendarDays, Check, ChevronDown, ChevronRight, ClipboardCheck, Copy, Download, ExternalLink, Link2, Loader2, Lock, Pencil,
+  CalendarDays, Check, ChevronDown, ChevronRight, ClipboardCheck, Copy, Download, Eraser, ExternalLink, Link2, Loader2, Lock, Pencil,
   FileDown, Image as ImageIcon, Plus, Power, QrCode, RefreshCw, RotateCcw, Table2, Trash2, Users, X
 } from 'lucide-react';
 import { QRCodeCanvas } from 'qrcode.react';
@@ -467,6 +467,24 @@ function WeekForm({ draft, setDraft, busy, onCancel, onSave, onError }: {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [expanded, draft.mode]);
 
+  // Limpa os campos dos temas que ainda podem ser editados (temas já abertos ou encerrados ficam como estão).
+  const editable = draft.themes.filter(t => !t.locked);
+  const clearFields = () => {
+    if (!editable.length) return;
+    const msg = draft.mode === 'create'
+      ? 'Limpar todos os campos da semana? Temas, questionários, conteúdos e imagens serão apagados deste formulário.'
+      : 'Limpar os campos dos temas que ainda não começaram? Nada é salvo até você clicar em Salvar alterações.';
+    if (!window.confirm(msg)) return;
+    setExpanded(null);
+    setDraft(d => d ? {
+      ...d,
+      themes: d.themes.map(t => t.locked ? t : {
+        ...t, topic: '', objective: '', programmaticContent: '', quizSourceId: '', durationHours: 24,
+        ...(d.mode === 'create' ? { attachments: [], attachmentsDirty: false, copyFromThemeId: undefined, attachmentCount: 0 } : {})
+      })
+    } : d);
+  };
+
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
     const themes = draft.themes.map(t => ({
@@ -489,7 +507,8 @@ function WeekForm({ draft, setDraft, busy, onCancel, onSave, onError }: {
           <h4 className="font-black text-slate-900">{draft.mode === 'create' ? 'Montar semana' : 'Editar semana'}</h4>
           <p className="text-xs text-slate-500">Cada tema abre quando o anterior encerra. Duração mínima de {MIN_DURATION_HOURS} h. O questionário escolhido é publicado junto com o tema e aparece para quem assinar. Em <b>Conteúdo</b> você adiciona as imagens do tema.</p>
         </div>
-        <div className="flex flex-wrap gap-3">
+        <div className="flex flex-wrap items-end gap-3">
+          <button type="button" onClick={clearFields} disabled={busy || !editable.length} title="Apagar o que foi preenchido nos temas" className="rounded-lg border border-red-200 bg-white px-3 py-2 text-xs font-bold text-red-600 hover:bg-red-50 inline-flex items-center gap-1.5 disabled:opacity-50"><Eraser size={14}/> Limpar campos</button>
           <label className="text-xs font-bold text-slate-700">Início do 1º tema
             <input id="wf-date" type="date" required disabled={draft.startLocked} value={draft.date} onChange={e => setDraft(d => d ? { ...d, date: e.target.value } : d)} className={`mt-1 ${inputCls}`}/>
           </label>
