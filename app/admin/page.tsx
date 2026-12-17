@@ -477,6 +477,7 @@ function AdminPanelContent() {
         groupPhoto: teamPhotos.length > 0 ? serializeGroupPhotos(teamPhotos) : fullMeeting.groupPhoto,
         createdAt: fullMeeting.createdAt,
         attendees: fullMeeting.attendees,
+        feedbackSummary: fullMeeting.feedbackSummary,
         attachments: fullMeeting.attachments || newAttachments || []
       });
       showToast('Ata em PDF gerada com sucesso!', 'success');
@@ -519,6 +520,7 @@ function AdminPanelContent() {
         groupPhoto: fullMeeting.groupPhoto,
         createdAt: fullMeeting.createdAt,
         attendees: fullMeeting.attendees,
+        feedbackSummary: fullMeeting.feedbackSummary,
         attachments: fullMeeting.attachments || []
       });
       showToast('Ata em PDF gerada com sucesso!', 'success');
@@ -744,6 +746,7 @@ function AdminPanelContent() {
             groupPhoto: finalMeeting.groupPhoto,
             createdAt: finalMeeting.createdAt,
             attendees: finalMeeting.attendees || [],
+            feedbackSummary: finalMeeting.feedbackSummary,
             attachments: finalMeeting.attachments || []
           });
           showToast('DDS encerrado. PDF da ata baixado automaticamente.', 'success');

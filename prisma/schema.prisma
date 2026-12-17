@@ -103,6 +103,8 @@ model Meeting {
   actionPlans         ActionPlan[]
   weeklyTheme         DdsScheduleTheme? // preenchido quando o DDS foi gerado por um tema do DDS Semanal
   weeklyNotice        DdsNotice?        // preenchido quando é a lista de um comunicado do DDS Semanal
+  feedbacks           DdsFeedback[]     @relation("FeedbackMeeting")
+  evaluatedFeedbacks  DdsFeedback[]     @relation("FeedbackPreviousMeeting")
 
   @@index([organizerId, status, createdAt(sort: Desc)])
   @@index([companyId])
@@ -134,6 +136,7 @@ model Attendance {
   meeting       Meeting   @relation(fields: [meetingId], references: [id], onDelete: Cascade)
   quizAttempts  QuizAttempt[]
   quizProofHash String?
+  feedback      DdsFeedback?
 
   @@index([meetingId, createdAt])
 }
@@ -722,6 +725,33 @@ model DdsNoticeAttachment {
   createdAt   DateTime  @default(now())
 
   @@index([noticeId, order])
+}
+
+// ===================== Pesquisa de fixação do DDS =====================
+// Respondida logo depois da assinatura, sobre o último DDS que o colaborador
+// (mesma matrícula) assinou antes deste. Uma resposta por assinatura.
+model DdsFeedback {
+  id                String     @id @default(uuid())
+  attendanceId      String     @unique
+  attendance        Attendance @relation(fields: [attendanceId], references: [id], onDelete: Cascade)
+  meetingId         String     // DDS em que a pesquisa foi respondida
+  meeting           Meeting    @relation("FeedbackMeeting", fields: [meetingId], references: [id], onDelete: Cascade)
+  previousMeetingId String?    // DDS avaliado (o anterior do colaborador)
+  previousMeeting   Meeting?   @relation("FeedbackPreviousMeeting", fields: [previousMeetingId], references: [id], onDelete: SetNull)
+  previousTopic     String     // cópia do tema avaliado
+  companyId         String?
+  registration      String
+  name              String
+  recallChoice      String     // tema escolhido na pergunta 1
+  recallCorrect     Boolean
+  description       String     // pergunta 2, com as palavras do colaborador
+  positives         String[]   // pergunta 3, respostas rápidas
+  createdAt         DateTime   @default(now())
+
+  @@index([meetingId])
+  @@index([previousMeetingId])
+  @@index([companyId, createdAt])
+  @@index([registration])
 }
 
 // ===================== Cadastro de colaboradores =====================

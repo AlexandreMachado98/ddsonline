@@ -13,6 +13,7 @@ import SignaturePad from '@/components/SignaturePad';
 import DdsLogo from '@/components/DdsLogo';
 import AttachmentManager from '@/components/AttachmentManager';
 import OfflineSyncBadge from '@/components/OfflineSyncBadge';
+import FixationSurvey from '@/components/FixationSurvey';
 import { useToast } from '@/components/Toast';
 import CollaboratorIdentityFields, { identityBlockMessage, type IdentityStatus } from '@/components/CollaboratorIdentityFields';
 import { 
@@ -55,6 +56,9 @@ function PresencialContent() {
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [hasAdmitted, setHasAdmitted] = useState(false);
   const [isOfflineSubmitted, setIsOfflineSubmitted] = useState(false);
+  // Pesquisa de fixação: aparece depois da assinatura (só online e só para quem tem matrícula).
+  const [surveyFor, setSurveyFor] = useState<{ attendanceId: string; proof: string } | null>(null);
+  const [surveyFinished, setSurveyFinished] = useState(true);
 
   // Restaura rascunho de preenchimento caso o celular recarregue a aba (ex: ao abrir a câmera)
   useEffect(() => {
@@ -279,6 +283,13 @@ function PresencialContent() {
 
       if (data.success) {
         setIsOfflineSubmitted(false);
+        if (data.data?.id && data.quizProof && identityStatus !== 'visitor') {
+          setSurveyFor({ attendanceId: data.data.id, proof: data.quizProof });
+          setSurveyFinished(false);
+        } else {
+          setSurveyFor(null);
+          setSurveyFinished(true);
+        }
         setHasAdmitted(true);
         try { 
           sessionStorage.removeItem('dds_participant_draft'); 
@@ -327,6 +338,8 @@ function PresencialContent() {
     setSavedSignature(null);
     setIsOfflineSubmitted(false);
     setHasAdmitted(false);
+    setSurveyFor(null);
+    setSurveyFinished(true);
     try { sessionStorage.removeItem('dds_participant_draft'); } catch {}
   };
 
@@ -441,7 +454,12 @@ function PresencialContent() {
             </strong></p>
           </div>
 
-          <div className="space-y-2 pt-2">
+          {surveyFor && !isOfflineSubmitted && (
+            <FixationSurvey attendanceId={surveyFor.attendanceId} proof={surveyFor.proof} onFinished={() => setSurveyFinished(true)}/>
+          )}
+
+          {/* Os próximos passos aparecem depois da pesquisa (quando houver). */}
+          {surveyFinished && <div className="space-y-2 pt-2">
             {weeklyQuizToken && !isOfflineSubmitted && (
               <Link href={`/questionario/${weeklyQuizToken}`} className="block">
                 <span className="w-full py-3.5 bg-white hover:bg-emerald-50 text-slate-950 font-black text-sm rounded-2xl transition-colors shadow-lg flex items-center justify-center gap-2 min-h-[44px]">
@@ -472,7 +490,7 @@ function PresencialContent() {
                 Concluir e Sair
               </button>
             </Link>
-          </div>
+          </div>}
 
           <footer className="pt-2 text-center">
             <p className="text-[10px] text-slate-500 break-words">

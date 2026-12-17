@@ -121,6 +121,8 @@ export interface MeetingData {
   groupPhoto?: string | string[] | null;
   attachments?: AttachmentPdfData[];
   documentHash?: string | null;
+  /** Pesquisa de fixação respondida neste DDS (sobre o DDS anterior de cada colaborador). */
+  feedbackSummary?: { responses: number; recalled: number; signed: number } | null;
 }
 
 // Helper para calcular digest SHA-256 de integridade documental
@@ -961,6 +963,33 @@ export async function generateDdsPdf(meeting: MeetingData): Promise<void> {
   });
 
   let finalY = (doc as any).lastAutoTable.finalY + 12;
+
+  // --- RESUMO DA PESQUISA DE FIXAÇÃO (detalhes no relatório "Pesquisa de fixação") ---
+  const feedback = meeting.feedbackSummary;
+  if (feedback && feedback.responses > 0) {
+    const boxH = 16;
+    if (finalY + boxH + 6 > pageHeight - 25) {
+      doc.addPage();
+      finalY = 25;
+    }
+    const recallPct = Math.round((feedback.recalled / feedback.responses) * 100);
+    doc.setFillColor(240, 249, 255);
+    doc.setDrawColor(186, 230, 253);
+    doc.setLineWidth(0.2);
+    doc.roundedRect(14, finalY - 4, pageWidth - 28, boxH, 2, 2, 'FD');
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(8);
+    doc.setTextColor(3, 105, 161);
+    doc.text('PESQUISA DE FIXAÇÃO (SOBRE O DDS ANTERIOR DE CADA COLABORADOR)', 18, finalY + 1);
+    doc.setFont('helvetica', 'normal');
+    doc.setFontSize(8.5);
+    doc.setTextColor(textDark[0], textDark[1], textDark[2]);
+    doc.text(
+      `${feedback.responses} de ${feedback.signed} responderam  ·  ${feedback.recalled} lembraram o tema anterior (${recallPct}%)  ·  Respostas completas no relatório "Pesquisa de fixação" do sistema.`,
+      18, finalY + 7, { maxWidth: pageWidth - 36 }
+    );
+    finalY += boxH + 6;
+  }
 
   // --- FOTOS DA EQUIPE (EVIDÊNCIAS DE CAMPO EM GRADE BALANCEADA) ---
   const teamPhotosList = parseGroupPhotos(meeting.groupPhoto);
