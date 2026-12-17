@@ -13,7 +13,9 @@ function equals(a: string, b: string) { return timingSafeEqual(fingerprint(a), f
 export async function POST(req: Request) {
   let body: any;
   try { body = await req.json(); } catch { return failure('JSON inválido.', 400); }
-  const { token, attendanceId, answers, attendanceProof, participantName, participantDoc, participantRegistration, timeSpentSeconds: incomingTimeSpent } = body || {};
+  const { token, attendanceId, answers, attendanceProof, participantName, participantDoc, participantRegistration, participantVisitor, timeSpentSeconds: incomingTimeSpent } = body || {};
+  // Visitante / terceiro sem matrícula (liberado quando a empresa aceita não cadastrados).
+  const isVisitor = participantVisitor === true && (typeof participantRegistration !== 'string' || participantRegistration.trim() === '');
   const parsedTimeSpent = Number(incomingTimeSpent);
   const timeSpentSeconds = Number.isInteger(parsedTimeSpent) && parsedTimeSpent > 0 && parsedTimeSpent <= 14400 ? parsedTimeSpent : null;
 
@@ -98,15 +100,17 @@ export async function POST(req: Request) {
         return failure('Este participante (nome e empresa) já respondeu a este questionário.', 409);
       }
     } else {
-      if (typeof participantRegistration !== 'string' || !/^\d{4}$/.test(participantRegistration)) {
+      if (!isVisitor && (typeof participantRegistration !== 'string' || !/^\d{4}$/.test(participantRegistration))) {
         return failure('A matrícula deve conter exatamente 4 números.', 400);
       }
+      const registration = isVisitor ? '' : String(participantRegistration);
       // Cadastro de colaboradores: matrícula cadastrada usa o nome e a função do cadastro.
-      const identity = await resolveIdentity(await companyIdForQuiz(quiz), participantRegistration, { name: finalParticipantName.trim(), role: participantDoc.trim() });
+      // Visitante sem matrícula só é aceito se a empresa permitir não cadastrados.
+      const identity = await resolveIdentity(await companyIdForQuiz(quiz), registration, { name: finalParticipantName.trim(), role: participantDoc.trim() });
       if (!identity.ok) return failure(identity.error, 403);
       finalParticipantName = identity.name;
       finalParticipantDoc = identity.role;
-      finalRegistration = participantRegistration;
+      finalRegistration = registration || null;
     }
 
     if (answers.length !== quiz.questions.length) return failure('Responda todas as perguntas.', 400);

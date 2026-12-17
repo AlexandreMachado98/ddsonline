@@ -198,7 +198,7 @@ function QuestionarioPublicoContent() {
       setError('Informe sua função.');
       return;
     }
-    if (!/^\d{4}$/.test(collaboratorRegistration)) {
+    if (identityStatus !== 'visitor' && !/^\d{4}$/.test(collaboratorRegistration)) {
       setError('A matrícula deve conter exatamente 4 números, incluindo zeros à esquerda.');
       return;
     }
@@ -240,7 +240,7 @@ function QuestionarioPublicoContent() {
       return;
     }
 
-    if (!eventMode && !/^\d{4}$/.test(collaboratorRegistration)) {
+    if (!eventMode && identityStatus !== 'visitor' && !/^\d{4}$/.test(collaboratorRegistration)) {
       setError('A matrícula deve conter exatamente 4 números (incluindo zeros à esquerda).');
       return;
     }
@@ -264,6 +264,7 @@ function QuestionarioPublicoContent() {
       participantName: collaboratorName.trim(),
       participantDoc: collaboratorRole.trim(),
       participantRegistration: eventMode ? undefined : collaboratorRegistration,
+      participantVisitor: !eventMode && identityStatus === 'visitor',
       timeSpentSeconds,
       answers: quiz.questions.map(q => ({
         questionId: q.id,
