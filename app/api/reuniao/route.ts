@@ -148,7 +148,18 @@ export async function GET(req: Request) {
           }, { status: 403 });
         }
 
-        return NextResponse.json({ success: true, meeting });
+        // Resumo da pesquisa de fixação respondida neste DDS (sobre o DDS anterior de cada um).
+        let feedbackSummary: { responses: number; recalled: number; signed: number } | null = null;
+        try {
+          const answers = await prisma.ddsFeedback.findMany({ where: { meetingId: meeting.id }, select: { recallCorrect: true } });
+          if (answers.length) {
+            feedbackSummary = { responses: answers.length, recalled: answers.filter(a => a.recallCorrect).length, signed: meeting.attendees.length };
+          }
+        } catch (feedbackError) {
+          console.warn('Resumo da pesquisa de fixação indisponível:', feedbackError);
+        }
+
+        return NextResponse.json({ success: true, meeting: { ...meeting, feedbackSummary } });
       }
 
       // Projeção ultraleve para participantes (QR Code / tela do colaborador):

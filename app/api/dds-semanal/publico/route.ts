@@ -7,6 +7,8 @@ import prisma from '@/lib/prisma';
 import { ensureDdsScheduleTables } from '@/lib/ddsScheduleTables';
 import { syncScheduleThemes } from '@/lib/ddsScheduleSync';
 import { getThemeState, isAvailable, pickVisibleWeekIndex } from '@/lib/ddsSchedule';
+import { syncNotices } from '@/lib/ddsNoticeSync';
+import { getNoticeState, sortNoticesForDisplay } from '@/lib/ddsNotice';
 
 export const dynamic = 'force-dynamic';
 
@@ -29,6 +31,8 @@ export async function GET(req: Request) {
     }
 
     await syncScheduleThemes({ week: { scheduleId: schedule.id } });
+    // Comunicados ligados a esta programação (não substituem o tema do dia).
+    await syncNotices({ schedules: { some: { scheduleId: schedule.id } } });
     const now = new Date();
 
     const weeks = await prisma.ddsScheduleWeek.findMany({
@@ -68,9 +72,19 @@ export async function GET(req: Request) {
       .filter(t => isAvailable(getThemeState(t, now).state))
       .map(toPublic);
 
+    const openNotices = await prisma.ddsNotice.findMany({
+      where: { schedules: { some: { scheduleId: schedule.id } }, opensAt: { lte: now }, closesAt: { gt: now } },
+      select: { id: true, kind: true, title: true, message: true, opensAt: true, closesAt: true, meetingId: true, _count: { select: { attachments: true } } }
+    });
+    const notices = sortNoticesForDisplay(openNotices.filter(n => getNoticeState(n, now) === 'OPEN')).map(n => ({
+      id: n.id, kind: n.kind, title: n.title, message: n.message, closesAt: n.closesAt,
+      meetingId: n.meetingId, attachmentCount: n._count.attachments
+    }));
+
     return NextResponse.json({
       success: true,
       now,
+      notices,
       schedule: { name: schedule.name, farm: schedule.farm, company: schedule.company?.name || null },
       week: week ? { startsAt: week.startsAt, endsAt: week.endsAt, themes: week.themes.map(toPublic) } : null,
       reopenedElsewhere

@@ -7,7 +7,7 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import { useParams } from 'next/navigation';
-import { CalendarDays, ClipboardCheck, Clock3, Image as ImageIcon, Loader2, Lock, PenTool, RefreshCw } from 'lucide-react';
+import { AlertTriangle, CalendarDays, ClipboardCheck, Clock3, GraduationCap, Image as ImageIcon, Loader2, Lock, Megaphone, PenTool, RefreshCw } from 'lucide-react';
 import DdsLogo from '@/components/DdsLogo';
 
 type PublicTheme = {
@@ -16,8 +16,14 @@ type PublicTheme = {
   topic: string | null; objective: string | null; meetingId: string | null; quizToken: string | null;
   attachmentCount: number;
 };
+type PublicNotice = {
+  id: string; kind: 'URGENTE' | 'AVISO' | 'TREINAMENTO' | string; title: string; message: string;
+  closesAt: string; meetingId: string | null; attachmentCount: number;
+};
+
 type PublicData = {
   now: string;
+  notices?: PublicNotice[];
   schedule: { name: string; farm: string; company: string | null };
   week: { startsAt: string; endsAt: string; themes: PublicTheme[] } | null;
   reopenedElsewhere: PublicTheme[];
@@ -78,7 +84,7 @@ export default function WeeklyDdsPublicPage() {
     if (!data) return;
     const themes = [...(data.week?.themes || []), ...data.reopenedElsewhere];
     const current = Date.now() + offsetRef.current;
-    const boundaries = themes.flatMap(t => [t.opensAt, t.availableUntil]).filter(Boolean)
+    const boundaries = [...themes.flatMap(t => [t.opensAt, t.availableUntil]), ...(data.notices || []).map(n => n.closesAt)].filter(Boolean)
       .map(v => new Date(v as string).getTime()).filter(t => t > current);
     if (!boundaries.length) return;
     const wait = Math.min(...boundaries) - current + 1500;
@@ -91,7 +97,7 @@ export default function WeeklyDdsPublicPage() {
   useEffect(() => {
     if (!data) return;
     const pending = [...(data.week?.themes || []), ...data.reopenedElsewhere]
-      .some(t => (t.state === 'OPEN' || t.state === 'REOPENED') && !t.meetingId);
+      .some(t => (t.state === 'OPEN' || t.state === 'REOPENED') && !t.meetingId) || (data.notices || []).some(n => !n.meetingId);
     if (!pending) return;
     const timer = setTimeout(load, 5000);
     return () => clearTimeout(timer);
@@ -137,6 +143,8 @@ export default function WeeklyDdsPublicPage() {
               </div>
             )}
 
+            {(data.notices || []).map(n => <NoticeCard key={n.id} slug={slug} notice={n} now={now}/>)}
+
             {data.reopenedElsewhere.map(t => <ThemeCard key={t.id} slug={slug} theme={t} now={now} reopenedFromOtherWeek/>)}
             {themes.map(t => <ThemeCard key={t.id} slug={slug} theme={t} now={now} isToday={t.state === 'OPEN'}/>)}
 
@@ -145,6 +153,41 @@ export default function WeeklyDdsPublicPage() {
         )}
       </div>
     </main>
+  );
+}
+
+const NOTICE_UI: Record<string, { label: string; box: string; badge: string; button: string; Icon: typeof Megaphone }> = {
+  URGENTE: { label: 'Comunicado urgente', box: 'border-red-400 bg-red-50 shadow-[0_0_0_4px_rgba(239,68,68,0.12)]', badge: 'bg-red-600 text-white border-red-600', button: 'bg-red-600 hover:bg-red-700', Icon: AlertTriangle },
+  AVISO: { label: 'Comunicado importante', box: 'border-amber-300 bg-amber-50', badge: 'bg-amber-100 text-amber-800 border-amber-300', button: 'bg-amber-600 hover:bg-amber-700', Icon: Megaphone },
+  TREINAMENTO: { label: 'Treinamento', box: 'border-blue-300 bg-blue-50', badge: 'bg-blue-100 text-blue-800 border-blue-300', button: 'bg-blue-600 hover:bg-blue-700', Icon: GraduationCap }
+};
+
+/** Comunicado, notícia ou treinamento: aparece acima do tema do dia, que continua valendo. */
+function NoticeCard({ slug, notice, now }: { slug: string; notice: PublicNotice; now: number }) {
+  const ui = NOTICE_UI[notice.kind] || NOTICE_UI.AVISO;
+  const [expanded, setExpanded] = useState(false);
+  const long = notice.message.length > 280;
+  return (
+    <div className={`rounded-2xl border-2 px-4 py-4 space-y-2 ${ui.box}`}>
+      <div className="flex items-center justify-between gap-2">
+        <span className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-[10px] font-black uppercase tracking-wider ${ui.badge}`}>
+          <ui.Icon size={12}/> {ui.label}
+        </span>
+        <span className="text-[11px] font-semibold text-slate-500 text-right">além do tema do dia</span>
+      </div>
+      <h2 className="text-lg font-black text-slate-900 leading-snug">{notice.title}</h2>
+      <p className={`text-sm text-slate-700 whitespace-pre-line ${long && !expanded ? 'line-clamp-4' : ''}`}>{notice.message}</p>
+      {long && <button type="button" onClick={() => setExpanded(v => !v)} className="text-xs font-extrabold text-slate-700 underline">{expanded ? 'Mostrar menos' : 'Ler tudo'}</button>}
+      {notice.attachmentCount > 0 && <p className="text-xs font-semibold text-slate-600 inline-flex items-center gap-1.5"><ImageIcon size={13}/> {notice.attachmentCount === 1 ? '1 arquivo' : `${notice.attachmentCount} arquivos`} para ver ao abrir</p>}
+      <p className="text-xs text-slate-500 inline-flex items-center gap-1.5"><Clock3 size={13}/> Disponível até {fmtLong(notice.closesAt)} · faltam {remaining(notice.closesAt, now)}</p>
+      {notice.meetingId ? (
+        <Link href={`/presencial?id=${encodeURIComponent(notice.meetingId)}&semana=${encodeURIComponent(slug)}`} className={`flex items-center justify-center gap-2 rounded-xl py-3 text-sm font-extrabold text-white ${ui.button}`}>
+          <PenTool size={16}/> Abrir e assinar ciência
+        </Link>
+      ) : (
+        <p className="rounded-xl bg-white/70 py-3 text-center text-sm font-semibold text-slate-500 inline-flex w-full items-center justify-center gap-2"><Loader2 size={14} className="animate-spin"/> Preparando o comunicado...</p>
+      )}
+    </div>
   );
 }
 

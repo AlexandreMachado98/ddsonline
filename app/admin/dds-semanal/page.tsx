@@ -3,6 +3,7 @@
 import React from 'react';
 import AppShell from '@/components/layout/AppShell';
 import WeeklyDdsManager from '@/components/WeeklyDdsManager';
+import DdsNoticesManager from '@/components/DdsNoticesManager';
 
 function WeeklyDdsPageContent() {
   return (
@@ -12,6 +13,7 @@ function WeeklyDdsPageContent() {
           <h1 className="text-2xl font-black text-slate-900">DDS Semanal</h1>
           <p className="text-sm text-slate-500">Programe os temas da semana e divulgue um único link para a equipe.</p>
         </div>
+        <DdsNoticesManager />
         <WeeklyDdsManager />
       </div>
     </AppShell>

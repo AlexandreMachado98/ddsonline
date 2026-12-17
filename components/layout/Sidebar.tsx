@@ -4,6 +4,7 @@ import React from 'react';
 import Link from 'next/link';
 import { usePathname, useSearchParams } from 'next/navigation';
 import { 
+  Brain,
   LayoutDashboard, FileText, PlusCircle, Award, 
   Trophy, BookOpen, BarChart3, User, LogOut, 
   ChevronRight, Shield, X, CheckSquare, CalendarDays, Contact, PartyPopper
@@ -114,6 +115,12 @@ export default function Sidebar({ isOpen, onClose, onOpenProfile }: SidebarProps
           href: '/admin/colaboradores',
           icon: Contact,
           active: pathname === '/admin/colaboradores'
+        },
+        {
+          label: 'Pesquisa de Fixação',
+          href: '/admin/pesquisa-fixacao',
+          icon: Brain,
+          active: pathname === '/admin/pesquisa-fixacao'
         },
         {
           label: 'BI & Analytics SST',

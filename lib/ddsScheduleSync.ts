@@ -170,7 +170,7 @@ async function cloneQuizForMeeting(tx: any, sourceQuizId: string, meetingId: str
 }
 
 /** Encerra o DDS do tema e gera a ata com hash, como o botão "Encerrar" do painel. */
-async function finalizeMeeting(meetingId: string, scheduledEnd: Date) {
+export async function finalizeMeeting(meetingId: string, scheduledEnd: Date) {
   await prisma.$transaction(async tx => {
     // Mesmo bloqueio da rota de presença: nenhuma assinatura entra durante o fechamento.
     await tx.$queryRawUnsafe('SELECT 1 AS lock_acquired FROM pg_advisory_xact_lock(hashtext($1))', meetingId);

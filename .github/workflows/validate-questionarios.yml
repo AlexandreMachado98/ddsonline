@@ -33,6 +33,15 @@ on:
       - 'app/dds/**'
       - 'app/admin/dds-semanal/**'
       - 'components/WeeklyDdsManager.tsx'
+      - 'components/DdsNoticesManager.tsx'
+      - 'lib/ddsNotice*.ts'
+      - 'tests/ddsNotice.test.cjs'
+      - 'tests/ddsFeedback.test.cjs'
+      - 'lib/ddsFeedback.ts'
+      - 'app/api/pesquisa/**'
+      - 'app/admin/pesquisa-fixacao/**'
+      - 'components/FixationSurvey.tsx'
+      - 'lib/pdfGenerator.ts'
       - 'prisma/**'
       - '.github/workflows/validate-questionarios.yml'
 jobs:
@@ -57,7 +66,7 @@ jobs:
         run: npx tsc --noEmit
 
       - name: Testes unitários de correção
-        run: node tests/quizGrading.test.cjs && node tests/quizRanking.test.cjs && node tests/ddsSchedule.test.cjs && node tests/collaboratorRules.test.cjs
+        run: node tests/quizGrading.test.cjs && node tests/quizRanking.test.cjs && node tests/ddsSchedule.test.cjs && node tests/ddsNotice.test.cjs && node tests/ddsFeedback.test.cjs && node tests/collaboratorRules.test.cjs
 
       - name: Verificar build Next.js de produção
         run: npm run build
