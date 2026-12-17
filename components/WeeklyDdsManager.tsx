@@ -39,8 +39,8 @@ const API = '/api/dds-semanal';
 const WEEKDAYS = ['Domingo', 'Segunda', 'Terça', 'Quarta', 'Quinta', 'Sexta', 'Sábado'];
 const inputCls = 'w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm outline-none focus:border-emerald-500 disabled:bg-slate-100 disabled:text-slate-500';
 
-async function callApi(method: string, body?: unknown, query = '') {
-  const response = await fetch(API + query, {
+export async function callApi(method: string, body?: unknown, query = '', base = API) {
+  const response = await fetch(base + query, {
     method, cache: 'no-store',
     headers: body ? { 'Content-Type': 'application/json' } : undefined,
     body: body ? JSON.stringify(body) : undefined
@@ -781,7 +781,7 @@ function ThemeAttachmentsEditor({ themeId, topic, readOnly, isOpen, onError, onS
  * Gera a ata / lista de presença do DDS do tema com o mesmo gerador do Histórico.
  * Com o tema aberto, sai a lista parcial (sem horário de encerramento).
  */
-async function downloadThemeAttendancePdf(meetingId: string) {
+export async function downloadThemeAttendancePdf(meetingId: string) {
   const res = await fetch(`/api/reuniao?id=${encodeURIComponent(meetingId)}&full=true`, { cache: 'no-store' });
   const data = await res.json().catch(() => ({}));
   if (!res.ok || !data.success || !data.meeting) throw new Error(data.error || 'Não foi possível carregar a lista de presença.');
@@ -799,9 +799,11 @@ async function downloadThemeAttendancePdf(meetingId: string) {
 type LiveSignature = { id: string; name: string; role: string; registration: string | null; createdAt: string; hasSelfie: boolean; hasSignature?: boolean; quizScore: number | null };
 
 /** Lista de assinaturas do tema, atualizada a cada 10 s enquanto o tema aceita assinaturas. */
-function LiveSignatures({ themeId, topic, onError, onDownloadPdf, pdfBusy, onCountChange }: {
+export function LiveSignatures({ themeId, topic, onError, onDownloadPdf, pdfBusy, onCountChange, api = API, emptyClosedText = 'Este tema não recebeu assinaturas.' }: {
   themeId: string; topic: string; onError: (m: string) => void; onDownloadPdf: () => void; pdfBusy: boolean;
   onCountChange?: (count: number) => void;
+  /** Rota que fornece ?signatures= e ?attendance= (temas ou comunicados). */
+  api?: string; emptyClosedText?: string;
 }) {
   const [data, setData] = useState<{ state: ThemeState; availableUntil: string | null; meetingId: string | null; signatures: LiveSignature[] } | null>(null);
   const [updatedAt, setUpdatedAt] = useState<Date | null>(null);
@@ -816,14 +818,14 @@ function LiveSignatures({ themeId, topic, onError, onDownloadPdf, pdfBusy, onCou
 
   const load = useCallback(async () => {
     try {
-      const d = await callApi('GET', undefined, `?signatures=${encodeURIComponent(themeId)}`);
+      const d = await callApi('GET', undefined, `?signatures=${encodeURIComponent(themeId)}`, api);
       const ids = new Set<string>(d.signatures.map((s: LiveSignature) => s.id));
       if (known.current) setNewIds(new Set([...ids].filter(id => !known.current!.has(id))));
       known.current = ids;
       setData(d); setUpdatedAt(new Date());
       onCountChangeRef.current?.(d.signatures.length);
     } catch (e: any) { onError(e.message); }
-  }, [themeId, onError]);
+  }, [themeId, onError, api]);
 
   useEffect(() => { known.current = null; setData(null); load(); }, [load]);
   const live = data?.state === 'OPEN' || data?.state === 'REOPENED';
@@ -839,7 +841,7 @@ function LiveSignatures({ themeId, topic, onError, onDownloadPdf, pdfBusy, onCou
     if (photos[id]) return;
     setPhotos(p => ({ ...p, [id]: 'loading' }));
     try {
-      const d = await callApi('GET', undefined, `?attendance=${encodeURIComponent(id)}`);
+      const d = await callApi('GET', undefined, `?attendance=${encodeURIComponent(id)}`, api);
       setPhotos(p => ({ ...p, [id]: { selfie: d.selfie, signature: d.signature } }));
     } catch (e: any) { onError(e.message); setPhotos(p => { const n = { ...p }; delete n[id]; return n; }); }
   };
@@ -867,7 +869,7 @@ function LiveSignatures({ themeId, topic, onError, onDownloadPdf, pdfBusy, onCou
         </div>
       </div>
       {data.signatures.length === 0 ? (
-        <p className="text-sm text-slate-500">{live ? 'Ninguém assinou ainda. A lista se atualiza sozinha.' : 'Este tema não recebeu assinaturas.'}</p>
+        <p className="text-sm text-slate-500">{live ? 'Ninguém assinou ainda. A lista se atualiza sozinha.' : emptyClosedText}</p>
       ) : (
         <div className="overflow-x-auto rounded-xl border border-slate-200">
           <table className="w-full text-left text-sm">

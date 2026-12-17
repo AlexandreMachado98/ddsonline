@@ -35,6 +35,7 @@ model Company {
   actionPlans        ActionPlan[]
   competitions       Competition[]
   ddsSchedules       DdsSchedule[]
+  ddsNotices         DdsNotice[]
   collaborators      Collaborator[]
   collaboratorSettings CollaboratorSettings?
 }
@@ -57,6 +58,7 @@ model User {
   quizzes    Quiz[]
   organizedCompetitions Competition[]
   ddsSchedules          DdsSchedule[]
+  ddsNotices            DdsNotice[]
 
   // Relações do Módulo de Planos de Ação
   createdActionPlans          ActionPlan[]                  @relation("ActionPlanCreator")
@@ -100,6 +102,7 @@ model Meeting {
   quizzes             Quiz[]
   actionPlans         ActionPlan[]
   weeklyTheme         DdsScheduleTheme? // preenchido quando o DDS foi gerado por um tema do DDS Semanal
+  weeklyNotice        DdsNotice?        // preenchido quando é a lista de um comunicado do DDS Semanal
 
   @@index([organizerId, status, createdAt(sort: Desc)])
   @@index([companyId])
@@ -604,6 +607,7 @@ model DdsSchedule {
   organizerId String
   organizer   User              @relation(fields: [organizerId], references: [id], onDelete: Restrict)
   weeks       DdsScheduleWeek[]
+  notices     DdsNoticeSchedule[]
   createdAt   DateTime          @default(now())
   updatedAt   DateTime          @updatedAt
 
@@ -663,6 +667,61 @@ model DdsScheduleThemeAttachment {
   createdAt   DateTime         @default(now())
 
   @@index([themeId, order])
+}
+
+// ===================== Comunicados do DDS Semanal =====================
+// Comunicado, notícia ou treinamento importante que aparece no link fixo das
+// programações escolhidas, junto com o tema do dia (não o substitui). Ao abrir,
+// gera um DDS (Meeting) próprio: a assinatura e a ata são as mesmas do DDS.
+model DdsNotice {
+  id          String              @id @default(uuid())
+  kind        String              @default("AVISO") // URGENTE | AVISO | TREINAMENTO
+  title       String
+  message     String
+  opensAt     DateTime
+  closesAt    DateTime
+  companyId   String?
+  company     Company?            @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  organizerId String
+  organizer   User                @relation(fields: [organizerId], references: [id], onDelete: Restrict)
+  meetingId   String?             @unique
+  meeting     Meeting?            @relation(fields: [meetingId], references: [id], onDelete: SetNull)
+  schedules   DdsNoticeSchedule[]
+  attachments DdsNoticeAttachment[]
+  createdAt   DateTime            @default(now())
+  updatedAt   DateTime            @updatedAt
+
+  @@index([organizerId])
+  @@index([companyId])
+  @@index([opensAt])
+}
+
+model DdsNoticeSchedule {
+  noticeId   String
+  notice     DdsNotice   @relation(fields: [noticeId], references: [id], onDelete: Cascade)
+  scheduleId String
+  schedule   DdsSchedule @relation(fields: [scheduleId], references: [id], onDelete: Cascade)
+
+  @@id([noticeId, scheduleId])
+  @@index([scheduleId])
+}
+
+// Imagens e PDFs do comunicado. São copiados para MeetingAttachment quando o comunicado abre.
+model DdsNoticeAttachment {
+  id          String    @id @default(uuid())
+  noticeId    String
+  notice      DdsNotice @relation(fields: [noticeId], references: [id], onDelete: Cascade)
+  fileName    String
+  displayName String?
+  description String?
+  mimeType    String
+  fileSize    Int
+  fileData    String
+  pageCount   Int?      @default(1)
+  order       Int       @default(0)
+  createdAt   DateTime  @default(now())
+
+  @@index([noticeId, order])
 }
 
 // ===================== Cadastro de colaboradores =====================
