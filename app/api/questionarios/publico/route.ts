@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server';
 import prisma from '@/lib/prisma';
+import { isQuizInEventMode } from '@/lib/quizEventMode';
 export const dynamic = 'force-dynamic';
 
 export async function GET(req: Request) {
@@ -17,6 +18,7 @@ export async function GET(req: Request) {
       }
     });
     if (!quiz || quiz.status !== 'PUBLISHED') return NextResponse.json({ success: false, error: 'Questionário indisponível.' }, { status: 404 });
-    return NextResponse.json({ success: true, quiz }, { headers: { 'Cache-Control': 'no-store' } });
+    const eventMode = await isQuizInEventMode(quiz.id);
+    return NextResponse.json({ success: true, quiz: { ...quiz, eventMode } }, { headers: { 'Cache-Control': 'no-store' } });
   } catch { return NextResponse.json({ success: false, error: 'Não foi possível carregar o questionário.' }, { status: 500 }); }
 }

@@ -46,7 +46,20 @@ const STATEMENTS = [
 
 let ready: Promise<boolean> | null = null;
 
+// Modo da competição (GERAL ou QUIZ_PONTOS_CORRIDOS). Equivale à migração 20261130000000_competition_mode.
+const MODE_COLUMN = `ALTER TABLE "Competition" ADD COLUMN IF NOT EXISTS "mode" TEXT NOT NULL DEFAULT 'GERAL'`;
+
+async function ensureModeColumn() {
+  const rows = await prisma.$queryRawUnsafe<{ n: number }[]>(
+    `SELECT COUNT(*)::int AS n FROM information_schema.columns WHERE table_schema = current_schema() AND table_name = 'Competition' AND column_name = 'mode'`
+  );
+  if (rows[0]?.n === 1) return;
+  await prisma.$executeRawUnsafe(MODE_COLUMN);
+  console.info('Coluna "mode" da competição criada automaticamente.');
+}
+
 async function apply(): Promise<boolean> {
+  await ensureModeColumn();
   const exists = await prisma.$queryRawUnsafe<{ n: number }[]>(
     `SELECT COUNT(*)::int AS n FROM information_schema.tables WHERE table_schema = current_schema() AND table_name IN ('CompetitionBonusCriterion','CompetitionBonusEntry')`
   );
@@ -56,7 +69,7 @@ async function apply(): Promise<boolean> {
   return true;
 }
 
-/** Cria as tabelas de pontos extras se ainda não existirem. Nunca lança erro. */
+/** Cria as tabelas de pontos extras e a coluna de modo se ainda não existirem. Nunca lança erro. */
 export function ensureCompetitionBonusTables(): Promise<boolean> {
   if (!ready) {
     ready = apply().catch(error => {

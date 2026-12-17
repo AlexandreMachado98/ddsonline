@@ -3,6 +3,7 @@ import prisma from '@/lib/prisma';
 import { gradeQuiz, type QuizAnswer, type QuizQuestion } from '@/lib/quizGrading';
 import { companyIdForQuiz, resolveIdentity } from '@/lib/collaborators';
 import { createHash, timingSafeEqual } from 'node:crypto';
+import { isQuizInEventMode, normalizeIdentityPart } from '@/lib/quizEventMode';
 
 export const dynamic = 'force-dynamic';
 const failure = (error: string, status: number) => NextResponse.json({ success: false, error }, { status });
@@ -45,6 +46,9 @@ export async function POST(req: Request) {
       if (!reopenedWeeklyTheme) return failure('Este DDS já foi finalizado. Avaliação encerrada.', 403);
     }
 
+    // Modo evento: apenas nome completo e empresa (sem matrícula, cadastro, foto ou assinatura).
+    const eventMode = await isQuizInEventMode(quiz.id);
+
     let finalAttendanceId: string | null = null;
     let finalParticipantName = typeof participantName === 'string' && participantName.trim() ? participantName.trim() : null;
 
@@ -77,18 +81,37 @@ export async function POST(req: Request) {
       return failure('Informe seu nome completo (nome e sobrenome).', 400);
     }
     if (typeof participantDoc !== 'string' || !participantDoc.trim()) {
-      return failure('Informe sua função.', 400);
+      return failure(eventMode ? 'Informe a empresa em que você trabalha.' : 'Informe sua função.', 400);
     }
-    if (!isVisitor && (typeof participantRegistration !== 'string' || !/^\d{4}$/.test(participantRegistration))) {
-      return failure('A matrícula deve conter exatamente 4 números.', 400);
-    }
-    const finalRegistration = isVisitor ? '' : String(participantRegistration);
 
-    // Cadastro de colaboradores: matrícula cadastrada usa o nome e a função do cadastro.
-    const identity = await resolveIdentity(await companyIdForQuiz(quiz), finalRegistration, { name: finalParticipantName.trim(), role: participantDoc.trim() });
-    if (!identity.ok) return failure(identity.error, 403);
-    finalParticipantName = identity.name;
-    const finalParticipantDoc = identity.role;
+    let finalParticipantDoc: string;
+    let finalRegistration: string | null;
+    if (eventMode) {
+      finalParticipantName = finalParticipantName.trim().replace(/\s+/g, ' ').slice(0, 160);
+      finalParticipantDoc = participantDoc.trim().replace(/\s+/g, ' ').slice(0, 160); // empresa
+      finalRegistration = null;
+      // Uma resposta por pessoa (nome + empresa) em cada questionário do evento.
+      const sameName = await prisma.quizAttempt.findMany({
+        where: { quizId: quiz.id, participantName: { equals: finalParticipantName, mode: 'insensitive' } },
+        select: { participantDoc: true }
+      });
+      const company = normalizeIdentityPart(finalParticipantDoc);
+      if (sameName.some(a => normalizeIdentityPart(a.participantDoc || '') === company)) {
+        return failure('Este participante (nome e empresa) já respondeu a este questionário.', 409);
+      }
+    } else {
+      if (!isVisitor && (typeof participantRegistration !== 'string' || !/^\d{4}$/.test(participantRegistration))) {
+        return failure('A matrícula deve conter exatamente 4 números.', 400);
+      }
+      const registration = isVisitor ? '' : String(participantRegistration);
+      // Cadastro de colaboradores: matrícula cadastrada usa o nome e a função do cadastro.
+      // Visitante sem matrícula só é aceito se a empresa permitir não cadastrados.
+      const identity = await resolveIdentity(await companyIdForQuiz(quiz), registration, { name: finalParticipantName.trim(), role: participantDoc.trim() });
+      if (!identity.ok) return failure(identity.error, 403);
+      finalParticipantName = identity.name;
+      finalParticipantDoc = identity.role;
+      finalRegistration = registration || null;
+    }
 
     if (answers.length !== quiz.questions.length) return failure('Responda todas as perguntas.', 400);
 
@@ -119,7 +142,7 @@ export async function POST(req: Request) {
           attendanceId: finalAttendanceId,
           participantName: finalParticipantName,
           participantDoc: finalParticipantDoc,
-          participantRegistration: finalRegistration || null,
+          participantRegistration: finalRegistration,
           score: result.score,
           earnedPoints: result.earnedPoints,
           possiblePoints: result.possiblePoints,
@@ -169,6 +192,7 @@ export async function POST(req: Request) {
           level: result.level,
           participantName: finalParticipantName,
           participantRole: finalParticipantDoc,
+          eventMode,
           timeSpentSeconds,
           questions: feedbackBreakdown
         }

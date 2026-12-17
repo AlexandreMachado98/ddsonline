@@ -1,4 +1,5 @@
 import prisma from '@/lib/prisma';
+import { quizzesInEventMode, setQuizEventMode } from '@/lib/quizEventMode';
 import { getAuthenticatedUser } from '@/lib/auth';
 import { standaloneQuizVisibility, canManageStandaloneQuiz, canReadStandaloneQuiz } from '@/lib/quizAccess';
 import { NextResponse } from 'next/server';
@@ -116,7 +117,8 @@ export async function GET(req: Request) {
       }
     });
 
-    return NextResponse.json({ success: true, quizzes }, { headers: { 'Cache-Control': 'no-store' } });
+    const eventIds = await quizzesInEventMode(quizzes.map(q => q.id));
+    return NextResponse.json({ success: true, quizzes: quizzes.map(q => ({ ...q, eventMode: eventIds.has(q.id) })) }, { headers: { 'Cache-Control': 'no-store' } });
   } catch (err) {
     console.error('Erro ao consultar questionários:', err);
     return json('Falha ao consultar questionários.', 500);
@@ -306,6 +308,15 @@ export async function PATCH(req: Request) {
       data: { isTemplate: Boolean(body.toggleTemplate) }
     });
     return NextResponse.json({ success: true, isTemplate: Boolean(body.toggleTemplate) });
+  }
+
+  // AÇÃO: Modo evento (identificação só com nome e empresa, sem matrícula, foto ou assinatura)
+  if (body.eventMode !== undefined) {
+    const enabled = Boolean(body.eventMode);
+    if (enabled && quiz.meetingId) return json('O modo evento vale só para questionários avulsos. Desvincule o questionário do DDS primeiro.', 400);
+    try { await setQuizEventMode(quiz.id, enabled); }
+    catch { return json('Não foi possível alterar o modo evento.', 500); }
+    return NextResponse.json({ success: true, eventMode: enabled });
   }
 
   // AÇÃO: Alternar Visibilidade do Ranking aos Colaboradores
