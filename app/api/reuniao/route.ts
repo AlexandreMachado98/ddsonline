@@ -7,7 +7,7 @@ import { computeDocumentHash, syncScheduleThemes } from '@/lib/ddsScheduleSync';
 import { isSurveyEnabledForMeeting, meetingSurveyFlags, setMeetingSurvey, withMeetingSurveyFlag } from '@/lib/surveySetting';
 import { DDS_RETENTION_HOURS, purgeExpiredSelfiesThrottled, purgeMeetingOperationalDataImmediate } from '@/lib/retention';
 import { companyIdForMeeting } from '@/lib/collaborators';
-import { companyRequiresSelfie, requireSelfieByCompany } from '@/lib/selfiePolicy';
+import { companyRequiresSelfie, meetingSelfieOverrides, requireSelfieByCompany, setMeetingSelfie } from '@/lib/selfiePolicy';
 import { validateBase64Image, validateAttachment } from '@/lib/fileValidation';
 
 export const dynamic = 'force-dynamic';
@@ -50,9 +50,23 @@ async function ensureDbColumns() {
 }
 
 /** Acrescenta a cada DDS ao vivo se a empresa pede selfie (tela presencial aberta pelo organizador). */
-async function withSelfiePolicy<T extends { companyId?: string | null }>(meetings: T[]): Promise<(T & { requireSelfie: boolean; selfieRetentionHours: number })[]> {
-  const policy = await requireSelfieByCompany(meetings.map(m => m.companyId));
-  return meetings.map(m => ({ ...m, requireSelfie: m.companyId ? policy.get(m.companyId) ?? true : true, selfieRetentionHours: DDS_RETENTION_HOURS }));
+async function withSelfiePolicy<T extends { id: string; companyId?: string | null }>(meetings: T[]): Promise<(T & { requireSelfie: boolean; companyRequireSelfie: boolean; selfieOverride: boolean | null; selfieRetentionHours: number })[]> {
+  const [policy, overrides] = await Promise.all([
+    requireSelfieByCompany(meetings.map(m => m.companyId)),
+    meetingSelfieOverrides(meetings.map(m => m.id))
+  ]);
+  return meetings.map(m => {
+    const companyRequireSelfie = m.companyId ? policy.get(m.companyId) ?? true : true;
+    const selfieOverride = overrides.has(m.id) ? overrides.get(m.id)! : null;
+    return {
+      ...m,
+      // Escolha da sala ("Foto obrigatória") vale sobre a regra da empresa.
+      requireSelfie: selfieOverride ?? companyRequireSelfie,
+      companyRequireSelfie,
+      selfieOverride,
+      selfieRetentionHours: DDS_RETENTION_HOURS
+    };
+  });
 }
 
 // 1. GET: Busca reunião por ID específico ou busca reunião e histórico do organizador autenticado
@@ -217,7 +231,9 @@ export async function GET(req: Request) {
       });
 
       // Tela do colaborador: diz se a empresa pede selfie e por quanto tempo ela fica guardada.
-      const requireSelfie = meeting ? await companyRequiresSelfie(await companyIdForMeeting(meeting)) : true;
+      const companySelfie = meeting ? await companyRequiresSelfie(await companyIdForMeeting(meeting)) : true;
+      const ownSelfie = meeting ? (await meetingSelfieOverrides([meeting.id])).get(meeting.id) : undefined;
+      const requireSelfie = ownSelfie ?? companySelfie;
       return NextResponse.json({
         success: true,
         meeting: meeting ? { ...meeting, requireSelfie, selfieRetentionHours: DDS_RETENTION_HOURS } : meeting
@@ -395,10 +411,12 @@ export async function GET(req: Request) {
     // Execução paralela ultrarrápida no banco
     const [activeMeetings, history] = await Promise.all([
       activeMeetingPromise.then(withSelfiePolicy).then(withMeetingSurveyFlag),
-      historyPromise.then(withMeetingSurveyFlag)
+      historyPromise.then(withSelfiePolicy).then(withMeetingSurveyFlag)
     ]);
 
-    return NextResponse.json({ success: true, meeting: activeMeetings[0] || null, activeMeetings, history });
+    // Regra de foto da empresa do usuário: valor inicial da chave "Foto obrigatória" ao criar uma sala.
+    const companyRequireSelfie = await companyRequiresSelfie(sessionUser.companyId);
+    return NextResponse.json({ success: true, meeting: activeMeetings[0] || null, activeMeetings, history, companyRequireSelfie });
 
   } catch (error) {
     console.error("Erro no GET /api/reuniao:", error);
@@ -416,7 +434,7 @@ export async function POST(req: Request) {
     }
 
     const body = await req.json().catch(() => ({}));
-    const { topic, farm, groupPhoto, type, classification, objective, programmaticContent, attachments, fixationSurvey } = body;
+    const { topic, farm, groupPhoto, type, classification, objective, programmaticContent, attachments, fixationSurvey, requireSelfie } = body;
 
     // 1. Validação estrita da foto em grupo (se enviada)
     let validatedGroupPhoto: string | null = null;
@@ -509,7 +527,14 @@ export async function POST(req: Request) {
       catch (e) { console.warn('Não foi possível desligar a pesquisa da nova sala:', e); }
     }
 
-    return NextResponse.json({ success: true, meeting: { ...newMeeting, fixationSurvey: surveyEnabled } });
+    // Foto obrigatória: a sala pode nascer com a escolha própria; sem ela, segue a empresa.
+    if (typeof requireSelfie === 'boolean') {
+      try { await setMeetingSelfie(newMeeting.id, requireSelfie); }
+      catch (e) { console.warn('Não foi possível gravar a opção de foto da nova sala:', e); }
+    }
+    const [createdWithPolicy] = await withSelfiePolicy([newMeeting]);
+
+    return NextResponse.json({ success: true, meeting: { ...createdWithPolicy, fixationSurvey: surveyEnabled } });
 
   } catch (error) {
     console.error("Erro no POST /api/reuniao:", error);
@@ -577,7 +602,7 @@ export async function PUT(req: Request) {
     const isAuthorized =
       existingMeeting.organizerId === sessionUser.id ||
       sessionUser.role === 'SUPER_ADMIN' ||
-      ((action === 'end_meeting' || action === 'remove_attendee' || action === 'set_fixation_survey') && isCompanyAdminForMeeting);
+      ((action === 'end_meeting' || action === 'remove_attendee' || action === 'set_fixation_survey' || action === 'set_selfie_requirement') && isCompanyAdminForMeeting);
     if (!isAuthorized) {
       logSecurityEvent('FORBIDDEN_ACCESS', {
         userId: sessionUser.id,
@@ -644,6 +669,30 @@ export async function PUT(req: Request) {
         fixationSurvey: body.enabled,
         effective: await isSurveyEnabledForMeeting(meetingId),
         message: body.enabled ? 'Pesquisa de fixação ligada para esta lista.' : 'Pesquisa de fixação desligada para esta lista.'
+      });
+    }
+
+    // Foto obrigatória ou não nesta sala (true/false; null = volta a seguir a empresa).
+    if (action === 'set_selfie_requirement') {
+      const value = body.requireSelfie;
+      if (value !== null && typeof value !== 'boolean') {
+        return NextResponse.json({ success: false, error: 'Informe se a foto é obrigatória.' }, { status: 400 });
+      }
+      await setMeetingSelfie(meetingId, value);
+      const [policy] = await withSelfiePolicy([{ id: meetingId, companyId: existingMeeting.companyId }]);
+      logSecurityEvent('ADMIN_ACTION', {
+        userId: sessionUser.id,
+        reason: `SELFIE_REQUIREMENT_${value === null ? 'COMPANY' : value ? 'ON' : 'OFF'}: ${meetingId}`
+      });
+      return NextResponse.json({
+        success: true,
+        meetingId,
+        requireSelfie: policy.requireSelfie,
+        companyRequireSelfie: policy.companyRequireSelfie,
+        selfieOverride: policy.selfieOverride,
+        message: policy.requireSelfie
+          ? 'Foto obrigatória nesta lista de presença.'
+          : 'Foto dispensada: a lista pede só a assinatura.'
       });
     }
 
@@ -940,9 +989,10 @@ export async function PUT(req: Request) {
     });
 
     const updatedSurvey = await meetingSurveyFlags([meetingId]);
+    const [updatedWithPolicy] = await withSelfiePolicy([updated]);
     return NextResponse.json({
       success: true,
-      meeting: { ...updated, fixationSurvey: updatedSurvey[meetingId] ?? true },
+      meeting: { ...updatedWithPolicy, fixationSurvey: updatedSurvey[meetingId] ?? true },
       message: 'DDS atualizado com sucesso'
     });
 
