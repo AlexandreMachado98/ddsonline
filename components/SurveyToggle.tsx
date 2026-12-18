@@ -5,7 +5,8 @@ import { ClipboardCheck, Loader2 } from 'lucide-react';
 
 /**
  * Chave "Pesquisa de fixação ao final da lista": quando ligada, quem assina a lista
- * responde a pesquisa (tema do DDS anterior, descrição e pontos positivos).
+ * precisa responder a pesquisa (tema do DDS anterior, descrição e pontos positivos)
+ * para a presença ser registrada.
  */
 export default function SurveyToggle({ enabled, onChange, busy = false, dark = false, compact = false, hint }: {
   enabled: boolean;
@@ -37,7 +38,7 @@ export default function SurveyToggle({ enabled, onChange, busy = false, dark = f
         {!compact && (
           <span className={`block text-[11px] leading-snug ${sub}`}>
             {hint || (enabled
-              ? 'Ligada: depois de assinar, o colaborador responde a pesquisa sobre o DDS anterior.'
+              ? 'Ligada e obrigatória: a presença só é registrada depois que o colaborador responde a pesquisa sobre o DDS anterior.'
               : 'Desligada: a lista termina na assinatura, sem pesquisa.')}
           </span>
         )}

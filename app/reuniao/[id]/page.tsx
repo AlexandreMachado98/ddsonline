@@ -1,6 +1,7 @@
 'use client';
 
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
+import FixationSurveyFields, { EMPTY_SURVEY_ANSWERS, surveyAnswersComplete, type SurveyAnswers } from '@/components/FixationSurveyFields';
 import { 
   Users, CheckCircle2, Sparkles, LogOut, 
   Building2, Calendar, AlertTriangle, ArrowRight, User, 
@@ -52,6 +53,11 @@ export default function MeetingRoom() {
   const [identityStatus, setIdentityStatus] = useState<IdentityStatus>('idle');
   const [savedSelfie, setSavedSelfie] = useState<string | null>(null);
   const [savedSignature, setSavedSignature] = useState<string | null>(null);
+  // Pesquisa de fixação ativa: o servidor devolve as perguntas e a presença só é gravada com as respostas.
+  const [pendingSurvey, setPendingSurvey] = useState<{ options: string[]; positives: string[] } | null>(null);
+  const [surveyAnswers, setSurveyAnswers] = useState<SurveyAnswers>(EMPTY_SURVEY_ANSWERS);
+  const surveyRef = useRef<HTMLElement | null>(null);
+  const showSurvey = () => setTimeout(() => surveyRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 80);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [hasAdmitted, setHasAdmitted] = useState(false);
   const [isOfflineSubmitted, setIsOfflineSubmitted] = useState(false);
@@ -225,6 +231,12 @@ export default function MeetingRoom() {
       return;
     }
 
+    if (pendingSurvey && !surveyAnswersComplete(surveyAnswers)) {
+      toast.warning('Pesquisa obrigatória', 'Responda as 3 perguntas da pesquisa para concluir sua presença.');
+      showSurvey();
+      return;
+    }
+
     setIsSubmitting(true);
 
     // Se estiver explicitamente offline
@@ -262,14 +274,25 @@ export default function MeetingRoom() {
           visitor: identityStatus === 'visitor',
           savedSelfie: requireSelfie ? savedSelfie || '' : '',
           savedSignature,
-          meetingId: roomId
+          meetingId: roomId,
+          ...(pendingSurvey ? { survey: surveyAnswers } : {})
         })
       });
 
       const data = await res.json();
 
+      if (data.code === 'SURVEY_REQUIRED') {
+        setPendingSurvey({ options: data.options || [], positives: data.positives || [] });
+        setSurveyAnswers(EMPTY_SURVEY_ANSWERS);
+        toast.info('Falta a pesquisa', 'Responda as 3 perguntas abaixo para concluir sua presença.');
+        showSurvey();
+        return;
+      }
+
       if (data.success) {
         setIsOfflineSubmitted(false);
+        setPendingSurvey(null);
+        setSurveyAnswers(EMPTY_SURVEY_ANSWERS);
         setHasAdmitted(true);
         try { 
           sessionStorage.removeItem('dds_participant_draft'); 
@@ -506,6 +529,8 @@ export default function MeetingRoom() {
                     setFuncao('');
                     setSavedSelfie(null);
                     setSavedSignature(null);
+                    setPendingSurvey(null);
+                    setSurveyAnswers(EMPTY_SURVEY_ANSWERS);
                     setHasAdmitted(false);
                   }}
                   className="w-full py-3 bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-500 text-slate-950 font-black text-xs rounded-2xl transition-all shadow-md flex items-center justify-center gap-1.5 min-h-[44px]"
@@ -728,6 +753,13 @@ export default function MeetingRoom() {
           <SignaturePad onConfirm={(sig) => setSavedSignature(sig)} />
         </section>
 
+        {/* PESQUISA DE FIXAÇÃO (ativa nesta lista): obrigatória para concluir a presença */}
+        {pendingSurvey && (
+        <section ref={surveyRef} className="scroll-mt-4 bg-slate-900/90 backdrop-blur-md p-5 sm:p-6 rounded-3xl border border-sky-500/40 shadow-xl">
+          <FixationSurveyFields required options={pendingSurvey.options} positives={pendingSurvey.positives} value={surveyAnswers} onChange={setSurveyAnswers}/>
+        </section>
+        )}
+
         {/* AVISO DE PRIVACIDADE E CIÊNCIA DO PARTICIPANTE */}
         <div className="bg-slate-900/60 border border-slate-800/80 rounded-2xl p-3.5 text-[11px] text-slate-400 space-y-1.5 leading-relaxed">
           <p className="flex items-center gap-1.5 font-bold text-slate-300 text-[11px]">
@@ -762,7 +794,7 @@ export default function MeetingRoom() {
             </>
           ) : (
             <>
-              Confirmar Presença no DDS <ArrowRight size={18} />
+              {pendingSurvey ? 'Enviar Pesquisa e Confirmar Presença' : 'Confirmar Presença no DDS'} <ArrowRight size={18} />
             </>
           )}
         </button>
