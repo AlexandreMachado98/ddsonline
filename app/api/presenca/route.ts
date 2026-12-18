@@ -6,7 +6,7 @@ import { isSurveyEnabledForMeeting } from '@/lib/surveySetting';
 import { logSecurityEvent } from '@/lib/auth';
 import { validateBase64Image } from '@/lib/fileValidation';
 import { companyIdForMeeting, resolveIdentity } from '@/lib/collaborators';
-import { companyRequiresSelfie } from '@/lib/selfiePolicy';
+import { meetingRequiresSelfie } from '@/lib/selfiePolicy';
 
 export const dynamic = 'force-dynamic';
 
@@ -76,9 +76,9 @@ export async function POST(req: Request) {
     trimmedCpf = identity.role.slice(0, 80);
 
     // 5. Validação de formato e tamanho de imagens por Magic Bytes (Selfie e Assinatura)
-    // Empresa com selfie desligada no DDS Master: a foto do rosto nunca é gravada,
-    // mesmo que um aparelho antigo (ou a fila offline) ainda envie uma.
-    const selfieEnabled = await companyRequiresSelfie(companyId);
+    // Foto desligada na sala (ou, sem escolha da sala, na empresa pelo DDS Master): a foto do
+    // rosto nunca é gravada, mesmo que um aparelho antigo (ou a fila offline) ainda envie uma.
+    const selfieEnabled = await meetingRequiresSelfie(meeting.id, companyId);
     let sanitizedSelfie = '';
     if (selfieEnabled && typeof savedSelfie === 'string' && savedSelfie.trim().length > 0) {
       const selfieValidation = validateBase64Image(savedSelfie, 1.5 * 1024 * 1024); // Máximo 1.5MB
