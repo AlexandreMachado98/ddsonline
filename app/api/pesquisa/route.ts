@@ -11,6 +11,7 @@ import { NextResponse } from 'next/server';
 import prisma from '@/lib/prisma';
 import { ensureDdsScheduleTables } from '@/lib/ddsScheduleTables';
 import { companyIdForMeeting } from '@/lib/collaborators';
+import { isSurveyEnabledForMeeting } from '@/lib/surveySetting';
 import { buildRecallOptions, isRecallCorrect, validateFeedback, POSITIVE_OPTIONS } from '@/lib/ddsFeedback';
 
 export const dynamic = 'force-dynamic';
@@ -35,6 +36,37 @@ function scopeWhere(companyId: string | null, organizerId: string | null) {
   return { organizerId: organizerId || '__nenhum__' };
 }
 
+/** DDS anterior da pessoa: pela matrícula; sem matrícula (visitante), pelo nome. */
+async function previousForPerson(attendance: { id: string; name: string; createdAt: Date }, registration: string, meetingId: string, scope: object) {
+  const person = registration
+    ? { registration }
+    : { name: { equals: attendance.name.trim(), mode: 'insensitive' as const }, OR: [{ registration: null }, { registration: '' }] };
+  const found = await prisma.attendance.findFirst({
+    where: {
+      ...person, id: { not: attendance.id }, createdAt: { lt: attendance.createdAt },
+      meetingId: { not: meetingId },
+      meeting: { AND: [ddsOnly, scope] }
+    },
+    orderBy: { createdAt: 'desc' },
+    select: { meeting: { select: { id: true, topic: true } } }
+  });
+  return found?.meeting || null;
+}
+
+/**
+ * Sem DDS anterior assinado (primeira vez, visitante ou matrícula nova): usa o DDS
+ * realizado antes deste no mesmo local (fazenda/unidade) ou, se não houver, na empresa.
+ */
+async function previousForGroup(meeting: { id: string; farm: string; createdAt: Date }, scope: object) {
+  const base = { id: { not: meeting.id }, createdAt: { lt: meeting.createdAt } };
+  const select = { id: true, topic: true };
+  return (await prisma.meeting.findFirst({
+    where: { AND: [ddsOnly, scope, base, { farm: meeting.farm }] }, orderBy: { createdAt: 'desc' }, select
+  })) || (await prisma.meeting.findFirst({
+    where: { AND: [ddsOnly, scope, base] }, orderBy: { createdAt: 'desc' }, select
+  }));
+}
+
 async function loadContext(body: any) {
   if (typeof body?.attendanceId !== 'string' || !body.attendanceId) return { error: fail('Assinatura não informada.', 400) };
   const attendance = await prisma.attendance.findUnique({
@@ -42,29 +74,22 @@ async function loadContext(body: any) {
     select: {
       id: true, name: true, registration: true, quizProofHash: true, createdAt: true,
       feedback: { select: { id: true } },
-      meeting: { select: { id: true, classification: true, companyId: true, organizerId: true } }
+      meeting: { select: { id: true, classification: true, companyId: true, organizerId: true, farm: true, createdAt: true } }
     }
   });
   if (!attendance || !proofMatches(body.proof, attendance.quizProofHash)) return { error: fail('Assinatura não encontrada.', 404) };
   const meeting = attendance.meeting;
   const isDds = !meeting.classification || meeting.classification === 'DDS';
+  if (!isDds) return { skip: true as const };
+  if (!(await isSurveyEnabledForMeeting(meeting.id))) return { skip: true as const }; // desligada pelo organizador
   const registration = attendance.registration?.trim() || '';
-  if (!isDds || !registration) return { skip: true as const };
 
   const companyId = await companyIdForMeeting(meeting);
   const scope = scopeWhere(companyId, meeting.organizerId);
-  // Último DDS que esta matrícula assinou antes deste.
-  const previous = await prisma.attendance.findFirst({
-    where: {
-      registration, id: { not: attendance.id }, createdAt: { lt: attendance.createdAt },
-      meetingId: { not: meeting.id },
-      meeting: { AND: [ddsOnly, scope] }
-    },
-    orderBy: { createdAt: 'desc' },
-    select: { meeting: { select: { id: true, topic: true } } }
-  });
-  if (!previous) return { skip: true as const };
-  return { attendance, meeting, companyId, scope, registration, previous: previous.meeting };
+  const previous = (await previousForPerson(attendance, registration, meeting.id, scope))
+    || (await previousForGroup(meeting, scope));
+  if (!previous) return { skip: true as const }; // primeiro DDS registrado: não há tema anterior
+  return { attendance, meeting, companyId, scope, registration, previous };
 }
 
 export async function POST(req: Request) {

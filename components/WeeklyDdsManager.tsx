@@ -23,6 +23,8 @@ type QuizOption = { id: string; title: string; isTemplate: boolean; questions: n
 type Week = { id: string; startsAt: string; endsAt: string; themes: Theme[] };
 type Schedule = {
   id: string; slug: string; name: string; farm: string; active: boolean;
+  /** Pesquisa de fixação ao final de cada lista do cronograma (padrão: ligada). */
+  fixationSurvey?: boolean;
   organizerName: string | null; weeks: Week[];
 };
 type ThemeDraft = {
@@ -296,6 +298,20 @@ function ScheduleCard({ schedule, reload, onError, flash }: { schedule: Schedule
               if (schedule.active && !window.confirm('Desativar o link? Os participantes não conseguirão abrir os temas até você ativar de novo.')) return;
               run(() => callApi('PATCH', { action: 'update_schedule', id: schedule.id, active: !schedule.active }), schedule.active ? 'Link desativado.' : 'Link ativado.');
             }} className={`rounded-lg border px-3 py-2 text-xs font-bold inline-flex items-center gap-1.5 ${schedule.active ? 'border-slate-200 text-slate-600' : 'border-emerald-300 bg-emerald-50 text-emerald-700'}`}><Power size={14}/> {schedule.active ? 'Desativar' : 'Ativar link'}</button>
+            <button type="button" disabled={busy} role="switch" aria-checked={schedule.fixationSurvey !== false}
+              title="Pesquisa de fixação ao final de cada lista de presença deste cronograma"
+              onClick={() => {
+                const on = schedule.fixationSurvey !== false;
+                run(() => callApi('PATCH', { action: 'update_schedule', id: schedule.id, fixationSurvey: !on }),
+                  on ? 'Pesquisa de fixação desligada neste cronograma.' : 'Pesquisa de fixação ligada neste cronograma.');
+              }}
+              className={`rounded-lg border px-3 py-2 text-xs font-bold inline-flex items-center gap-2 ${schedule.fixationSurvey !== false ? 'border-emerald-300 bg-emerald-50 text-emerald-800' : 'border-slate-200 text-slate-600'}`}>
+              <ClipboardCheck size={14}/> Pesquisa ao final
+              <span className={`relative inline-block h-4 w-7 rounded-full transition-colors ${schedule.fixationSurvey !== false ? 'bg-emerald-600' : 'bg-slate-300'}`}>
+                <span className={`absolute top-0.5 h-3 w-3 rounded-full bg-white transition-all ${schedule.fixationSurvey !== false ? 'left-3.5' : 'left-0.5'}`}/>
+              </span>
+              <span className="sr-only">{schedule.fixationSurvey !== false ? 'ligada' : 'desligada'}</span>
+            </button>
           </div>
         )}
       </div>
@@ -811,6 +827,7 @@ export function LiveSignatures({ themeId, topic, onError, onDownloadPdf, pdfBusy
   const [openPhoto, setOpenPhoto] = useState<string | null>(null);
   const [photos, setPhotos] = useState<Record<string, { selfie: string | null; signature: string | null } | 'loading'>>({});
   const [filter, setFilter] = useState('');
+  const [removingId, setRemovingId] = useState<string | null>(null);
   const known = React.useRef<Set<string> | null>(null);
   // Mantém a contagem da tabela principal em dia sem recriar o carregamento a cada render.
   const onCountChangeRef = React.useRef(onCountChange);
@@ -844,6 +861,17 @@ export function LiveSignatures({ themeId, topic, onError, onDownloadPdf, pdfBusy
       const d = await callApi('GET', undefined, `?attendance=${encodeURIComponent(id)}`, api);
       setPhotos(p => ({ ...p, [id]: { selfie: d.selfie, signature: d.signature } }));
     } catch (e: any) { onError(e.message); setPhotos(p => { const n = { ...p }; delete n[id]; return n; }); }
+  };
+
+  const removeSignature = async (s: LiveSignature) => {
+    if (!data?.meetingId) return;
+    if (!window.confirm(`Excluir a assinatura de ${s.name} desta lista de presença?\n\nA pessoa sai da lista e do PDF, junto com o questionário e a pesquisa dela. Não dá para desfazer.`)) return;
+    setRemovingId(s.id); onError('');
+    try {
+      await callApi('PUT', { action: 'remove_attendee', meetingId: data.meetingId, attendanceId: s.id }, '', '/api/reuniao');
+      await load();
+    } catch (e: any) { onError(e.message || 'Não foi possível excluir a assinatura.'); }
+    finally { setRemovingId(null); }
   };
 
   if (!data) return <p className="text-sm text-slate-500 inline-flex items-center gap-2"><Loader2 size={14} className="animate-spin"/> Carregando assinaturas de &quot;{topic}&quot;...</p>;
@@ -885,7 +913,10 @@ export function LiveSignatures({ themeId, topic, onError, onDownloadPdf, pdfBusy
                   <td className="py-2 px-3 text-slate-600">{s.role}</td>
                   <td className="py-2 px-3 font-mono text-slate-600">{s.registration || '—'}</td>
                   <td className="py-2 px-3">{s.quizScore === null ? <span className="text-slate-400 text-xs">—</span> : <span className={`text-xs font-bold ${s.quizScore >= 70 ? 'text-emerald-700' : 'text-amber-700'}`}>{Math.round(s.quizScore)}%</span>}</td>
-                  <td className="py-2 px-3 text-right">{(s.hasSelfie || s.hasSignature) && <button type="button" onClick={() => togglePhoto(s.id)} className="rounded-lg border border-slate-200 px-2 py-1 text-[11px] font-bold text-slate-600">{openPhoto === s.id ? 'Ocultar' : s.hasSelfie ? 'Foto e assinatura' : 'Assinatura'}</button>}</td>
+                  <td className="py-2 px-3 text-right"><div className="inline-flex items-center gap-1.5">
+                    {(s.hasSelfie || s.hasSignature) && <button type="button" onClick={() => togglePhoto(s.id)} className="rounded-lg border border-slate-200 px-2 py-1 text-[11px] font-bold text-slate-600">{openPhoto === s.id ? 'Ocultar' : s.hasSelfie ? 'Foto e assinatura' : 'Assinatura'}</button>}
+                    {data.meetingId && <button type="button" disabled={removingId === s.id} onClick={() => removeSignature(s)} title={`Excluir a assinatura de ${s.name}`} aria-label={`Excluir a assinatura de ${s.name}`} className="rounded-lg border border-red-200 px-1.5 py-1 text-red-600 hover:bg-red-50 disabled:opacity-50">{removingId === s.id ? <Loader2 size={12} className="animate-spin"/> : <Trash2 size={12}/>}</button>}
+                  </div></td>
                 </tr>
                 {openPhoto === s.id && <tr className="bg-slate-50 border-b border-slate-100"><td colSpan={7} className="px-3 py-3">
                   {photos[s.id] === 'loading' || !photos[s.id]

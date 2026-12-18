@@ -11,7 +11,7 @@
 // PATCH { action: 'set_theme_attachments', themeId, attachments: [...] }  (ordem, legendas e remoções)
 // POST  { action: 'create_schedule', name, farm, slug }
 // POST  { action: 'create_week', scheduleId, startsAt, themes: [7 × { topic, objective, programmaticContent, durationHours }] }
-// PATCH { action: 'update_schedule', id, name?, farm?, slug?, active? }
+// PATCH { action: 'update_schedule', id, name?, farm?, slug?, active?, fixationSurvey? }
 // PATCH { action: 'update_week', weekId, startsAt?, themes: [7 × { id, topic, objective, programmaticContent, durationHours }] }
 // PATCH { action: 'reopen_theme', themeId, hours }
 // PATCH { action: 'close_theme', themeId }        (encerra uma reabertura)
@@ -23,6 +23,7 @@ import { getAuthenticatedUser } from '@/lib/auth';
 import { ensureDdsScheduleTables } from '@/lib/ddsScheduleTables';
 import { syncScheduleThemes, copyThemeAttachmentsToMeeting } from '@/lib/ddsScheduleSync';
 import { validateAttachment } from '@/lib/fileValidation';
+import { scheduleSurveyFlags, setScheduleSurvey } from '@/lib/surveySetting';
 import {
   THEMES_PER_WEEK, MAX_REOPEN_HOURS, buildThemeWindows, validateDurations, getThemeState,
   overlapsAnyWeek, normalizeSlug, isValidSlug, buildWeekSummary
@@ -267,7 +268,11 @@ export async function GET(req: Request) {
     const sourceIds = [...new Set(schedules.flatMap(s => s.weeks.flatMap(w => w.themes.map(t => t.quizSourceId))).filter(Boolean) as string[])];
     const sources = sourceIds.length ? await prisma.quiz.findMany({ where: { id: { in: sourceIds } }, select: { id: true, title: true } }) : [];
     const quizTitles = new Map(sources.map(q => [q.id, q.title]));
-    return NextResponse.json({ success: true, now, schedules: schedules.map(s => serializeSchedule(s, now, quizTitles)) });
+    const surveyFlags = await scheduleSurveyFlags(schedules.map(s => s.id));
+    return NextResponse.json({
+      success: true, now,
+      schedules: schedules.map(s => ({ ...serializeSchedule(s, now, quizTitles), fixationSurvey: surveyFlags[s.id] ?? true }))
+    });
   } catch (error) {
     console.error('Erro ao carregar o DDS Semanal:', error);
     return json('Não foi possível carregar o DDS Semanal.', 500);
@@ -371,7 +376,11 @@ export async function PATCH(req: Request) {
         data.slug = slug;
       }
       if (body.active !== undefined) data.active = Boolean(body.active);
-      const updated = await prisma.ddsSchedule.update({ where: { id: schedule.id }, data });
+      // Pesquisa de fixação ao final de cada lista do cronograma (coluna fora do schema do Prisma).
+      if (typeof body.fixationSurvey === 'boolean') await setScheduleSurvey(schedule.id, body.fixationSurvey);
+      const updated = Object.keys(data).length
+        ? await prisma.ddsSchedule.update({ where: { id: schedule.id }, data })
+        : schedule;
       return NextResponse.json({ success: true, schedule: updated });
     }
 

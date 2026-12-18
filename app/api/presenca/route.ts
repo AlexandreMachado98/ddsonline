@@ -2,6 +2,7 @@ import { randomBytes, createHash } from 'node:crypto';
 // app/api/presenca/route.ts
 import { NextResponse } from 'next/server';
 import prisma from '@/lib/prisma';
+import { isSurveyEnabledForMeeting } from '@/lib/surveySetting';
 import { logSecurityEvent } from '@/lib/auth';
 import { validateBase64Image } from '@/lib/fileValidation';
 import { companyIdForMeeting, resolveIdentity } from '@/lib/collaborators';
@@ -156,6 +157,8 @@ export async function POST(req: Request) {
     return NextResponse.json({
       success: true, data: safeAttendance, meetingId: meeting.id,
       ...(saved.quizProof ? { quizProof: saved.quizProof } : {}),
+      // Pesquisa de fixação ligada para esta lista (sala individual e cronograma do DDS Semanal).
+      survey: saved.quizProof ? await isSurveyEnabledForMeeting(meeting.id) : false,
       updated: saved.updated
     });
   } catch (error) {

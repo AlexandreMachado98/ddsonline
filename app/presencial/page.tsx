@@ -283,7 +283,7 @@ function PresencialContent() {
 
       if (data.success) {
         setIsOfflineSubmitted(false);
-        if (data.data?.id && data.quizProof && identityStatus !== 'visitor') {
+        if (data.data?.id && data.quizProof && data.survey !== false) {
           setSurveyFor({ attendanceId: data.data.id, proof: data.quizProof });
           setSurveyFinished(false);
         } else {
