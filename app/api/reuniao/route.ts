@@ -4,7 +4,7 @@ import prisma from '@/lib/prisma';
 import { getAuthenticatedUser, logSecurityEvent } from '@/lib/auth';
 import { ensureDdsScheduleTables } from '@/lib/ddsScheduleTables';
 import { computeDocumentHash, syncScheduleThemes } from '@/lib/ddsScheduleSync';
-import { isSurveyEnabledForMeeting, meetingSurveyFlags, setMeetingSurvey, withMeetingSurveyFlag } from '@/lib/surveySetting';
+import { isSurveyEnabledForMeeting, meetingSurveyEnabled, setMeetingSurvey, surveyDefaultFor, withMeetingSurveyFlag } from '@/lib/surveySetting';
 import { DDS_RETENTION_HOURS, purgeExpiredSelfiesThrottled, purgeMeetingOperationalDataImmediate } from '@/lib/retention';
 import { companyIdForMeeting } from '@/lib/collaborators';
 import { companyRequiresSelfie, meetingSelfieOverrides, requireSelfieByCompany, setMeetingSelfie } from '@/lib/selfiePolicy';
@@ -174,8 +174,8 @@ export async function GET(req: Request) {
           console.warn('Resumo da pesquisa de fixação indisponível:', feedbackError);
         }
 
-        const surveyFlags = await meetingSurveyFlags([meeting.id]);
-        return NextResponse.json({ success: true, meeting: { ...meeting, feedbackSummary, fixationSurvey: surveyFlags[meeting.id] ?? true } });
+        const fixationSurvey = await meetingSurveyEnabled(meeting.id, meeting.classification);
+        return NextResponse.json({ success: true, meeting: { ...meeting, feedbackSummary, fixationSurvey } });
       }
 
       // Projeção ultraleve para participantes (QR Code / tela do colaborador):
@@ -520,11 +520,12 @@ export async function POST(req: Request) {
       reason: `MEETING_CREATED: ${newMeeting.id} (${newMeeting.topic})`
     });
 
-    // Pesquisa de fixação ao final da lista: ligada por padrão; a sala pode nascer com ela desligada.
-    let surveyEnabled = true;
-    if (fixationSurvey === false) {
-      try { await setMeetingSurvey(newMeeting.id, false); surveyEnabled = false; }
-      catch (e) { console.warn('Não foi possível desligar a pesquisa da nova sala:', e); }
+    // Pesquisa de fixação ao final da lista: padrão ligada em DDS e desligada em Treinamento/Campanha;
+    // a sala pode nascer com a escolha própria.
+    let surveyEnabled = surveyDefaultFor(newMeeting.classification);
+    if (typeof fixationSurvey === 'boolean') {
+      try { await setMeetingSurvey(newMeeting.id, fixationSurvey); surveyEnabled = fixationSurvey; }
+      catch (e) { console.warn('Não foi possível gravar a pesquisa da nova sala:', e); }
     }
 
     // Foto obrigatória: a sala pode nascer com a escolha própria; sem ela, segue a empresa.
@@ -988,11 +989,11 @@ export async function PUT(req: Request) {
       reason: `MEETING_UPDATED: ${meetingId} (Status: ${updated.status})`
     });
 
-    const updatedSurvey = await meetingSurveyFlags([meetingId]);
+    const updatedSurvey = await meetingSurveyEnabled(meetingId, updated.classification);
     const [updatedWithPolicy] = await withSelfiePolicy([updated]);
     return NextResponse.json({
       success: true,
-      meeting: { ...updatedWithPolicy, fixationSurvey: updatedSurvey[meetingId] ?? true },
+      meeting: { ...updatedWithPolicy, fixationSurvey: updatedSurvey },
       message: 'DDS atualizado com sucesso'
     });
 

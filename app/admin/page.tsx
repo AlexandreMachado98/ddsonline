@@ -165,7 +165,9 @@ function AdminPanelContent() {
 
   // Pesquisa de fixação (liga/desliga por sala) e exclusão de assinaturas da lista.
   const [surveyBusyId, setSurveyBusyId] = useState<string | null>(null);
-  const [newMeetingSurvey, setNewMeetingSurvey] = useState(true);
+  // null = padrão pela classificação (ligada em DDS, desligada em Treinamento/Campanha).
+  const [newMeetingSurvey, setNewMeetingSurvey] = useState<boolean | null>(null);
+  const surveyOn = (m: any) => (typeof m?.fixationSurvey === 'boolean' ? m.fixationSurvey : (m?.classification || 'DDS') === 'DDS');
   // Foto obrigatória por sala: null = segue a regra da empresa (DDS Master).
   const [companySelfieDefault, setCompanySelfieDefault] = useState(true);
   const [newMeetingSelfie, setNewMeetingSelfie] = useState<boolean | null>(null);
@@ -417,7 +419,7 @@ function AdminPanelContent() {
           // Evidências fotográficas são coletadas exclusivamente dentro da sala.
           groupPhoto: null,
           attachments: newAttachments,
-          fixationSurvey: classification === 'DDS' ? newMeetingSurvey : true,
+          ...(newMeetingSurvey === null ? {} : { fixationSurvey: newMeetingSurvey }),
           ...(newMeetingSelfie === null ? {} : { requireSelfie: newMeetingSelfie })
         })
       });
@@ -436,7 +438,7 @@ function AdminPanelContent() {
         router.push('/admin?mode=live');
         setTopic('');
         setNewMeetingSelfie(null);
-        setNewMeetingSurvey(true);
+        setNewMeetingSurvey(null);
         setObjective('');
         setProgrammaticContent('');
         setNewAttachments([]);
@@ -999,10 +1001,8 @@ function AdminPanelContent() {
                     <SelfieToggle dark enabled={editingMeeting.requireSelfie !== false} busy={selfieBusyId === editingMeeting.id}
                       companyDefault={editingMeeting.companyRequireSelfie} followsCompany={editingMeeting.selfieOverride == null}
                       onChange={next => handleToggleSelfie(editingMeeting, next)} />
-                    {(editForm.classification || 'DDS') === 'DDS' && (
-                      <SurveyToggle dark enabled={editingMeeting.fixationSurvey !== false} busy={surveyBusyId === editingMeeting.id}
-                        onChange={next => handleToggleSurvey(editingMeeting, next)} />
-                    )}
+                    <SurveyToggle dark enabled={surveyOn(editingMeeting)} busy={surveyBusyId === editingMeeting.id}
+                      onChange={next => handleToggleSurvey(editingMeeting, next)} />
                     <AttendeeRemovalList dark attendees={editingMeeting.attendees || []} onRemove={a => handleRemoveAttendee(editingMeeting, a)} />
                   </div>
                 )}
@@ -1310,10 +1310,8 @@ function AdminPanelContent() {
                 <div className="mb-3 space-y-2">
                   <SelfieToggle dark compact enabled={activeMeeting.requireSelfie !== false} busy={selfieBusyId === activeMeeting.id}
                     onChange={next => handleToggleSelfie(activeMeeting, next)} />
-                  {(activeMeeting.classification || 'DDS') === 'DDS' && (
-                    <SurveyToggle dark compact enabled={activeMeeting.fixationSurvey !== false} busy={surveyBusyId === activeMeeting.id}
-                      onChange={next => handleToggleSurvey(activeMeeting, next)} />
-                  )}
+                  <SurveyToggle dark compact enabled={surveyOn(activeMeeting)} busy={surveyBusyId === activeMeeting.id}
+                    onChange={next => handleToggleSurvey(activeMeeting, next)} />
                 </div>
                 
                 {(!activeMeeting.attendees || activeMeeting.attendees.length === 0) ? (
@@ -1589,10 +1587,8 @@ function AdminPanelContent() {
                   <SelfieToggle enabled={editingMeeting.requireSelfie !== false} busy={selfieBusyId === editingMeeting.id}
                     companyDefault={editingMeeting.companyRequireSelfie} followsCompany={editingMeeting.selfieOverride == null}
                     onChange={next => handleToggleSelfie(editingMeeting, next)} />
-                  {(editForm.classification || 'DDS') === 'DDS' && (
-                    <SurveyToggle enabled={editingMeeting.fixationSurvey !== false} busy={surveyBusyId === editingMeeting.id}
-                      onChange={next => handleToggleSurvey(editingMeeting, next)} />
-                  )}
+                  <SurveyToggle enabled={surveyOn(editingMeeting)} busy={surveyBusyId === editingMeeting.id}
+                    onChange={next => handleToggleSurvey(editingMeeting, next)} />
                   <AttendeeRemovalList attendees={editingMeeting.attendees || []} onRemove={a => handleRemoveAttendee(editingMeeting, a)} />
                 </div>
               )}
@@ -1909,9 +1905,7 @@ function AdminPanelContent() {
               companyDefault={companySelfieDefault}
               followsCompany={newMeetingSelfie === null}
             />
-            {classification === 'DDS' && (
-              <SurveyToggle enabled={newMeetingSurvey} onChange={setNewMeetingSurvey} />
-            )}
+            <SurveyToggle enabled={newMeetingSurvey ?? classification === 'DDS'} onChange={setNewMeetingSurvey} />
 
             {/* Anexos & Fotos Coletivas */}
             <div className="pt-3 border-t border-slate-100 space-y-4">

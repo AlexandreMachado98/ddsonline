@@ -79,9 +79,8 @@ async function loadContext(body: any) {
   });
   if (!attendance || !proofMatches(body.proof, attendance.quizProofHash)) return { error: fail('Assinatura não encontrada.', 404) };
   const meeting = attendance.meeting;
-  const isDds = !meeting.classification || meeting.classification === 'DDS';
-  if (!isDds) return { skip: true as const };
-  if (!(await isSurveyEnabledForMeeting(meeting.id))) return { skip: true as const }; // desligada pelo organizador
+  // Ligada por padrão em DDS; em Treinamento/Campanha só quando o organizador liga na sala.
+  if (!(await isSurveyEnabledForMeeting(meeting.id))) return { skip: true as const };
   const registration = attendance.registration?.trim() || '';
 
   const companyId = await companyIdForMeeting(meeting);
