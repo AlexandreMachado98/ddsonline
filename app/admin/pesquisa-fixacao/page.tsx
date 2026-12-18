@@ -70,7 +70,7 @@ function PesquisaFixacaoContent() {
   const exportCsv = () => {
     if (!data) return;
     const header = ['Data', 'Colaborador', 'Matrícula', 'Respondeu no DDS', 'Local', 'Tema anterior (avaliado)', 'Resposta da pergunta 1', 'Lembrou o tema', 'Descrição com suas palavras', 'O que trouxe de positivo'];
-    const lines = data.answers.map(a => [fmtDateTime(a.createdAt), a.name, a.registration, a.answeredIn, a.farm, a.previousTopic, a.recallChoice, a.recallCorrect ? 'Sim' : 'Não', a.description, a.positives.join('; ')].map(csvCell).join(';'));
+    const lines = data.answers.map(a => [fmtDateTime(a.createdAt), a.name, a.registration || 'Visitante', a.answeredIn, a.farm, a.previousTopic, a.recallChoice, a.recallCorrect ? 'Sim' : 'Não', a.description, a.positives.join('; ')].map(csvCell).join(';'));
     const blob = new Blob(['\ufeff' + [header.map(csvCell).join(';'), ...lines].join('\r\n')], { type: 'text/csv;charset=utf-8' });
     const url = URL.createObjectURL(blob);
     const link = document.createElement('a');
@@ -166,7 +166,7 @@ function PesquisaFixacaoContent() {
                     {answers.map(a => (
                       <article key={a.id} className="px-4 sm:px-5 py-3 space-y-1.5">
                         <div className="flex flex-wrap items-center justify-between gap-2">
-                          <p className="text-sm font-extrabold text-slate-800">{a.name} <span className="font-mono text-xs font-semibold text-slate-500">· {a.registration}</span></p>
+                          <p className="text-sm font-extrabold text-slate-800">{a.name} <span className="font-mono text-xs font-semibold text-slate-500">· {a.registration || 'Visitante (sem matrícula)'}</span></p>
                           <span className="text-[11px] text-slate-500 tabular-nums">{fmtDateTime(a.createdAt)}{a.answeredIn ? ` · respondeu no DDS "${a.answeredIn}"` : ''}</span>
                         </div>
                         <p className="text-xs text-slate-600">

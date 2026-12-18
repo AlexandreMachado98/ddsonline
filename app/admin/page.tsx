@@ -14,6 +14,8 @@ import { generateDdsPdf, generateConsolidatedDdsPdf } from '@/lib/pdfGenerator';
 import GroupPhotoCapture, { parseGroupPhotos, serializeGroupPhotos } from '@/components/GroupPhotoCapture';
 import DdsConferenceRoom from '@/components/DdsConferenceRoom';
 import AttachmentManager, { DdsAttachment } from '@/components/AttachmentManager';
+import SurveyToggle from '@/components/SurveyToggle';
+import AttendeeRemovalList from '@/components/AttendeeRemovalList';
 import DdsReportPreviewModal from '@/components/DdsReportPreviewModal';
 import UserProfileModal from '@/components/UserProfileModal';
 import OfflineSyncBadge from '@/components/OfflineSyncBadge';
@@ -159,6 +161,62 @@ function AdminPanelContent() {
     return new Date(d.getTime() - d.getTimezoneOffset() * 60000).toISOString().slice(0, 16);
   };
   
+
+  // Pesquisa de fixação (liga/desliga por sala) e exclusão de assinaturas da lista.
+  const [surveyBusyId, setSurveyBusyId] = useState<string | null>(null);
+  const [newMeetingSurvey, setNewMeetingSurvey] = useState(true);
+
+  const patchMeetingLocal = (id: string, patch: (m: any) => any) => {
+    setActiveMeeting((prev: any) => (prev && prev.id === id ? patch(prev) : prev));
+    setActiveMeetings((prev: any[]) => prev.map(m => (m.id === id ? patch(m) : m)));
+    setMeetingHistory((prev: any[]) => prev.map(m => (m.id === id ? patch(m) : m)));
+    setEditingMeeting((prev: any) => (prev && prev.id === id ? patch(prev) : prev));
+  };
+
+  const handleToggleSurvey = async (meeting: any, enabled: boolean) => {
+    if (!meeting?.id) return;
+    setSurveyBusyId(meeting.id);
+    try {
+      const res = await fetch('/api/reuniao', {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action: 'set_fixation_survey', meetingId: meeting.id, enabled })
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data.success) throw new Error(data.error || 'Não foi possível alterar a pesquisa.');
+      patchMeetingLocal(meeting.id, m => ({ ...m, fixationSurvey: enabled }));
+      showToast(
+        enabled && data.effective === false
+          ? 'Pesquisa ligada nesta sala, mas está desligada no cronograma do DDS Semanal.'
+          : data.message,
+        enabled && data.effective === false ? 'info' : 'success'
+      );
+    } catch (err: any) {
+      showToast(err.message || 'Não foi possível alterar a pesquisa.', 'error');
+    } finally {
+      setSurveyBusyId(null);
+    }
+  };
+
+  const handleRemoveAttendee = async (meeting: any, attendee: any) => {
+    if (!meeting?.id || !attendee?.id) return;
+    const who = attendee.name || 'este colaborador';
+    if (!window.confirm(`Excluir a assinatura de ${who} da lista "${meeting.topic}"?\n\nA pessoa sai da lista de presença e do PDF, junto com o questionário e a pesquisa dela. Não dá para desfazer.`)) return;
+    try {
+      const res = await fetch('/api/reuniao', {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action: 'remove_attendee', meetingId: meeting.id, attendanceId: attendee.id })
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data.success) throw new Error(data.error || 'Não foi possível excluir a assinatura.');
+      patchMeetingLocal(meeting.id, m => ({ ...m, attendees: (m.attendees || []).filter((a: any) => a.id !== attendee.id) }));
+      showToast(data.message || 'Assinatura excluída.', 'success');
+    } catch (err: any) {
+      showToast(err.message || 'Não foi possível excluir a assinatura.', 'error');
+    }
+  };
+
   const handleSaveEditMeeting = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!editingMeeting) return;
@@ -325,7 +383,8 @@ function AdminPanelContent() {
           email: currentUser?.email,
           // Evidências fotográficas são coletadas exclusivamente dentro da sala.
           groupPhoto: null,
-          attachments: newAttachments
+          attachments: newAttachments,
+          fixationSurvey: classification === 'DDS' ? newMeetingSurvey : true
         })
       });
       
@@ -899,6 +958,16 @@ function AdminPanelContent() {
                   </div>
                 </div>
 
+                {editingMeeting?.id && (
+                  <div className="space-y-3 pt-2 border-t border-slate-800">
+                    {(editForm.classification || 'DDS') === 'DDS' && (
+                      <SurveyToggle dark enabled={editingMeeting.fixationSurvey !== false} busy={surveyBusyId === editingMeeting.id}
+                        onChange={next => handleToggleSurvey(editingMeeting, next)} />
+                    )}
+                    <AttendeeRemovalList dark attendees={editingMeeting.attendees || []} onRemove={a => handleRemoveAttendee(editingMeeting, a)} />
+                  </div>
+                )}
+
                 {/* Gestão de Anexos no Modal de Edição */}
                 <div className="pt-2 border-t border-slate-800">
                   <AttachmentManager
@@ -1199,6 +1268,12 @@ function AdminPanelContent() {
                     Atualização em Tempo Real
                   </span>
                 </div>
+                {(activeMeeting.classification || 'DDS') === 'DDS' && (
+                  <div className="mb-3">
+                    <SurveyToggle dark compact enabled={activeMeeting.fixationSurvey !== false} busy={surveyBusyId === activeMeeting.id}
+                      onChange={next => handleToggleSurvey(activeMeeting, next)} />
+                  </div>
+                )}
                 
                 {(!activeMeeting.attendees || activeMeeting.attendees.length === 0) ? (
                   <div className="text-center py-8 text-slate-500 text-xs">
@@ -1232,6 +1307,7 @@ function AdminPanelContent() {
                             </div>
                           </div>
 
+                          <div className="flex items-center gap-1.5 shrink-0">
                           {hasLeft ? (
                             <span 
                               className="text-[10px] font-black px-2 py-0.5 rounded-md bg-amber-500/15 text-amber-300 border border-amber-500/30 shrink-0"
@@ -1244,6 +1320,18 @@ function AdminPanelContent() {
                               Presente
                             </span>
                           )}
+                          {attendee.id && (
+                            <button
+                              type="button"
+                              onClick={() => handleRemoveAttendee(activeMeeting, attendee)}
+                              title={`Excluir a assinatura de ${attName}`}
+                              aria-label={`Excluir a assinatura de ${attName}`}
+                              className="p-1 rounded-md text-slate-500 hover:text-rose-400 hover:bg-rose-500/10 transition-colors"
+                            >
+                              <Trash2 size={13} />
+                            </button>
+                          )}
+                          </div>
                         </div>
                       );
                     })}
@@ -1454,6 +1542,16 @@ function AdminPanelContent() {
                   />
                 </div>
               </div>
+
+              {editingMeeting?.id && (
+                <div className="space-y-3 pt-2 border-t border-slate-100">
+                  {(editForm.classification || 'DDS') === 'DDS' && (
+                    <SurveyToggle enabled={editingMeeting.fixationSurvey !== false} busy={surveyBusyId === editingMeeting.id}
+                      onChange={next => handleToggleSurvey(editingMeeting, next)} />
+                  )}
+                  <AttendeeRemovalList attendees={editingMeeting.attendees || []} onRemove={a => handleRemoveAttendee(editingMeeting, a)} />
+                </div>
+              )}
 
               {/* Gestão de Anexos no Modal de Edição */}
               <div className="pt-2 border-t border-slate-100">
@@ -1759,6 +1857,10 @@ function AdminPanelContent() {
                   className="w-full bg-slate-50 border border-slate-200 rounded-xl p-3 text-xs sm:text-sm text-slate-900 placeholder-slate-400 focus:bg-white focus:border-blue-600 focus:ring-2 focus:ring-blue-100 outline-none transition-all leading-relaxed font-sans"
                 />
               </div>
+            )}
+
+            {classification === 'DDS' && (
+              <SurveyToggle enabled={newMeetingSurvey} onChange={setNewMeetingSurvey} />
             )}
 
             {/* Anexos & Fotos Coletivas */}

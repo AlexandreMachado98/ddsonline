@@ -70,7 +70,8 @@ export async function GET(req: Request) {
         responses: rows.length,
         recalled,
         recallRate: percent(recalled, rows.length),
-        people: new Set(rows.map(r => r.registration)).size
+        // Visitantes não têm matrícula: contam pelo nome.
+        people: new Set(rows.map(r => r.registration || `visitante:${r.name.trim().toLowerCase()}`)).size
       },
       positives: [...positiveCounts.entries()].map(([label, count]) => ({ label, count, rate: percent(count, rows.length) }))
         .sort((a, b) => b.count - a.count),

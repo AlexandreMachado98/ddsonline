@@ -14,7 +14,7 @@ type ThemeWhere = Record<string, unknown>;
  * Mesmo cálculo de hash usado ao encerrar um DDS em /api/reuniao, para que a
  * ata de um tema semanal tenha a mesma verificação de integridade.
  */
-function computeDocumentHash(meeting: {
+export function computeDocumentHash(meeting: {
   id: string; topic: string | null; createdAt: Date;
   attendees: { id: string; name: string; cpf: string }[];
   attachments: { id: string; fileName: string }[];

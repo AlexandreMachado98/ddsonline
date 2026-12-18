@@ -3,7 +3,8 @@ import { NextResponse } from 'next/server';
 import prisma from '@/lib/prisma';
 import { getAuthenticatedUser, logSecurityEvent } from '@/lib/auth';
 import { ensureDdsScheduleTables } from '@/lib/ddsScheduleTables';
-import { syncScheduleThemes } from '@/lib/ddsScheduleSync';
+import { computeDocumentHash, syncScheduleThemes } from '@/lib/ddsScheduleSync';
+import { isSurveyEnabledForMeeting, meetingSurveyFlags, setMeetingSurvey, withMeetingSurveyFlag } from '@/lib/surveySetting';
 import { DDS_RETENTION_HOURS, purgeExpiredSelfiesThrottled, purgeMeetingOperationalDataImmediate } from '@/lib/retention';
 import { companyIdForMeeting } from '@/lib/collaborators';
 import { companyRequiresSelfie, requireSelfieByCompany } from '@/lib/selfiePolicy';
@@ -159,7 +160,8 @@ export async function GET(req: Request) {
           console.warn('Resumo da pesquisa de fixação indisponível:', feedbackError);
         }
 
-        return NextResponse.json({ success: true, meeting: { ...meeting, feedbackSummary } });
+        const surveyFlags = await meetingSurveyFlags([meeting.id]);
+        return NextResponse.json({ success: true, meeting: { ...meeting, feedbackSummary, fixationSurvey: surveyFlags[meeting.id] ?? true } });
       }
 
       // Projeção ultraleve para participantes (QR Code / tela do colaborador):
@@ -313,7 +315,7 @@ export async function GET(req: Request) {
 
     // Se o cliente pediu apenas o DDS ativo (polling leve a cada 20s)
     if (activeOnly) {
-      const activeMeetings = await withSelfiePolicy(await activeMeetingPromise);
+      const activeMeetings = await withMeetingSurveyFlag(await withSelfiePolicy(await activeMeetingPromise));
       return NextResponse.json({ success: true, meeting: activeMeetings[0] || null, activeMeetings });
     }
 
@@ -392,8 +394,8 @@ export async function GET(req: Request) {
 
     // Execução paralela ultrarrápida no banco
     const [activeMeetings, history] = await Promise.all([
-      activeMeetingPromise.then(withSelfiePolicy),
-      historyPromise
+      activeMeetingPromise.then(withSelfiePolicy).then(withMeetingSurveyFlag),
+      historyPromise.then(withMeetingSurveyFlag)
     ]);
 
     return NextResponse.json({ success: true, meeting: activeMeetings[0] || null, activeMeetings, history });
@@ -414,7 +416,7 @@ export async function POST(req: Request) {
     }
 
     const body = await req.json().catch(() => ({}));
-    const { topic, farm, groupPhoto, type, classification, objective, programmaticContent, attachments } = body;
+    const { topic, farm, groupPhoto, type, classification, objective, programmaticContent, attachments, fixationSurvey } = body;
 
     // 1. Validação estrita da foto em grupo (se enviada)
     let validatedGroupPhoto: string | null = null;
@@ -500,7 +502,14 @@ export async function POST(req: Request) {
       reason: `MEETING_CREATED: ${newMeeting.id} (${newMeeting.topic})`
     });
 
-    return NextResponse.json({ success: true, meeting: newMeeting });
+    // Pesquisa de fixação ao final da lista: ligada por padrão; a sala pode nascer com ela desligada.
+    let surveyEnabled = true;
+    if (fixationSurvey === false) {
+      try { await setMeetingSurvey(newMeeting.id, false); surveyEnabled = false; }
+      catch (e) { console.warn('Não foi possível desligar a pesquisa da nova sala:', e); }
+    }
+
+    return NextResponse.json({ success: true, meeting: { ...newMeeting, fixationSurvey: surveyEnabled } });
 
   } catch (error) {
     console.error("Erro no POST /api/reuniao:", error);
@@ -568,7 +577,7 @@ export async function PUT(req: Request) {
     const isAuthorized =
       existingMeeting.organizerId === sessionUser.id ||
       sessionUser.role === 'SUPER_ADMIN' ||
-      (action === 'end_meeting' && isCompanyAdminForMeeting);
+      ((action === 'end_meeting' || action === 'remove_attendee' || action === 'set_fixation_survey') && isCompanyAdminForMeeting);
     if (!isAuthorized) {
       logSecurityEvent('FORBIDDEN_ACCESS', {
         userId: sessionUser.id,
@@ -617,6 +626,71 @@ export async function PUT(req: Request) {
       if (!('success' in result) || !result.success) return NextResponse.json({ success: false, error: 'error' in result ? result.error : 'Não foi possível atualizar a coleta.' }, { status: 409 });
       logSecurityEvent('ADMIN_ACTION', { userId: sessionUser.id, reason: action === 'reopen_attendance' ? 'ATTENDANCE_COLLECTION_REOPENED: ' + meetingId : 'ATTENDANCE_COLLECTION_CLOSED: ' + meetingId });
       return NextResponse.json({ success: true, message: action === 'reopen_attendance' ? 'Lista reaberta para novas assinaturas.' : 'Coleta complementar encerrada e ata atualizada.' });
+    }
+
+    // Liga/desliga a pesquisa de fixação desta sala (vale também com a lista aberta).
+    if (action === 'set_fixation_survey') {
+      if (typeof body.enabled !== 'boolean') {
+        return NextResponse.json({ success: false, error: 'Informe se a pesquisa fica ligada ou desligada.' }, { status: 400 });
+      }
+      await setMeetingSurvey(meetingId, body.enabled);
+      logSecurityEvent('ADMIN_ACTION', {
+        userId: sessionUser.id,
+        reason: `FIXATION_SURVEY_${body.enabled ? 'ON' : 'OFF'}: ${meetingId}`
+      });
+      return NextResponse.json({
+        success: true,
+        meetingId,
+        fixationSurvey: body.enabled,
+        effective: await isSurveyEnabledForMeeting(meetingId),
+        message: body.enabled ? 'Pesquisa de fixação ligada para esta lista.' : 'Pesquisa de fixação desligada para esta lista.'
+      });
+    }
+
+    // Exclusão de uma assinatura da lista de presença (assinatura indevida, duplicada ou de teste).
+    // Usa o mesmo bloqueio das assinaturas; num DDS já fechado, a integridade da ata é recalculada.
+    if (action === 'remove_attendee') {
+      const attendanceId = typeof body.attendanceId === 'string' ? body.attendanceId : '';
+      if (!attendanceId) {
+        return NextResponse.json({ success: false, error: 'Informe a assinatura que deseja excluir.' }, { status: 400 });
+      }
+      const result = await prisma.$transaction(async tx => {
+        await tx.$queryRawUnsafe('SELECT 1 AS lock_acquired FROM pg_advisory_xact_lock(hashtext($1))', meetingId);
+        const target = await tx.attendance.findFirst({
+          where: { id: attendanceId, meetingId },
+          select: { id: true, name: true }
+        });
+        if (!target) return { error: 'Assinatura não encontrada nesta lista.' };
+        await tx.attendance.delete({ where: { id: target.id } });
+
+        const current = await tx.meeting.findUnique({
+          where: { id: meetingId },
+          select: {
+            id: true, topic: true, createdAt: true, endedAt: true, status: true, attendanceCollectionOpen: true,
+            attendees: { orderBy: { createdAt: 'asc' }, select: { id: true, name: true, cpf: true } },
+            attachments: { orderBy: { order: 'asc' }, select: { id: true, fileName: true } }
+          }
+        });
+        if (current && current.status === 'ENDED' && !current.attendanceCollectionOpen) {
+          const documentHash = computeDocumentHash(current, current.endedAt || new Date());
+          await tx.meeting.update({ where: { id: meetingId }, data: { documentHash } });
+        }
+        return { success: true as const, name: target.name, remaining: current?.attendees.length ?? 0 };
+      });
+
+      if (!('success' in result)) {
+        return NextResponse.json({ success: false, error: result.error }, { status: 404 });
+      }
+      logSecurityEvent('ADMIN_ACTION', {
+        userId: sessionUser.id,
+        reason: `ATTENDANCE_REMOVED: ${attendanceId} (${result.name}) from ${meetingId}`
+      });
+      return NextResponse.json({
+        success: true,
+        attendanceId,
+        remaining: result.remaining,
+        message: `Assinatura de ${result.name} excluída da lista.`
+      }, { headers: { 'Cache-Control': 'no-store' } });
     }
 
     // Repetir uma solicitação de encerramento não altera a coleta complementar
@@ -865,7 +939,12 @@ export async function PUT(req: Request) {
       reason: `MEETING_UPDATED: ${meetingId} (Status: ${updated.status})`
     });
 
-    return NextResponse.json({ success: true, meeting: updated, message: 'DDS atualizado com sucesso' });
+    const updatedSurvey = await meetingSurveyFlags([meetingId]);
+    return NextResponse.json({
+      success: true,
+      meeting: { ...updated, fixationSurvey: updatedSurvey[meetingId] ?? true },
+      message: 'DDS atualizado com sucesso'
+    });
 
   } catch (error) {
     console.error("Erro no PUT /api/reuniao:", error);
