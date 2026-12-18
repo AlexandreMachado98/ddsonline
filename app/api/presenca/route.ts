@@ -7,6 +7,9 @@ import { logSecurityEvent } from '@/lib/auth';
 import { validateBase64Image } from '@/lib/fileValidation';
 import { companyIdForMeeting, resolveIdentity } from '@/lib/collaborators';
 import { meetingRequiresSelfie } from '@/lib/selfiePolicy';
+import { ensureDdsScheduleTables } from '@/lib/ddsScheduleTables';
+import { isRecallCorrect, validateFeedback, type FeedbackClean } from '@/lib/ddsFeedback';
+import { findPreviousDds, surveyQuestions, surveyScope, type PreviousDds } from '@/lib/surveyQuestions';
 
 export const dynamic = 'force-dynamic';
 
@@ -97,6 +100,57 @@ export async function POST(req: Request) {
       sanitizedSignature = savedSignature;
     }
 
+    // Mesma pessoa nesta lista: pela matrícula ou, sem ela, por nome + função.
+    const samePerson = [
+      ...(storedRegistration ? [{ registration: storedRegistration }] : []),
+      { name: { equals: trimmedName, mode: 'insensitive' as const }, cpf: { equals: trimmedCpf, mode: 'insensitive' as const } }
+    ];
+
+    // 5.1 Pesquisa de fixação ATIVA (sala ou cronograma do DDS Semanal): a presença só é gravada
+    // junto com as respostas. Sem respostas, devolve as perguntas para a tela mostrar.
+    // Exceção: assinaturas feitas sem internet e enviadas depois (offlineSync), porque o
+    // aparelho não tinha como carregar as perguntas na hora.
+    let surveyPlan: { previous: PreviousDds; value: FeedbackClean; recallCorrect: boolean } | null = null;
+    if (body.offlineSync !== true && await isSurveyEnabledForMeeting(meeting.id)) {
+      await ensureDdsScheduleTables();
+      const answered = await prisma.attendance.findFirst({
+        where: { meetingId: meeting.id, feedback: { isNot: null }, OR: samePerson }, select: { id: true }
+      });
+      if (!answered) {
+        const scope = surveyScope(companyId, meeting.organizerId);
+        const previous = await findPreviousDds(meeting, { name: trimmedName, registration: trimmedRegistration, before: new Date() }, scope);
+        if (previous) {
+          if (!body.survey || typeof body.survey !== 'object') {
+            return NextResponse.json({
+              success: false, code: 'SURVEY_REQUIRED',
+              error: 'Responda a pesquisa de fixação para concluir sua presença. Se as perguntas não aparecerem, atualize a página.',
+              ...(await surveyQuestions(previous, meeting.id, scope))
+            }, { status: 428 });
+          }
+          const { value, error } = validateFeedback(body.survey);
+          if (error || !value) {
+            return NextResponse.json({ success: false, code: 'SURVEY_INVALID', error: error || 'Respostas da pesquisa inválidas.' }, { status: 400 });
+          }
+          surveyPlan = { previous, value, recallCorrect: isRecallCorrect(value.recallChoice, previous.topic) };
+        }
+      }
+    }
+
+    // Grava a resposta da pesquisa junto com a assinatura (mesma transação).
+    const saveSurvey = async (tx: any, attendanceId: string) => {
+      if (!surveyPlan) return;
+      if (await tx.ddsFeedback.findUnique({ where: { attendanceId }, select: { id: true } })) return;
+      await tx.ddsFeedback.create({
+        data: {
+          attendanceId, meetingId: meeting.id,
+          previousMeetingId: surveyPlan.previous.id, previousTopic: surveyPlan.previous.topic.slice(0, 200),
+          companyId, registration: trimmedRegistration, name: trimmedName,
+          recallChoice: surveyPlan.value.recallChoice, recallCorrect: surveyPlan.recallCorrect,
+          description: surveyPlan.value.description, positives: surveyPlan.value.positives
+        }
+      });
+    };
+
     // Serializa a gravação com o encerramento da coleta para impedir assinaturas após o fechamento.
     const saved = await prisma.$transaction(async tx => {
       await tx.$queryRawUnsafe('SELECT 1 AS lock_acquired FROM pg_advisory_xact_lock(hashtext($1))', meeting.id);
@@ -111,11 +165,8 @@ export async function POST(req: Request) {
       const existing = await tx.attendance.findFirst({
         where: {
           meetingId: meeting.id,
-          OR: [
-            // Visitante não tem matrícula: identifica só por nome + função.
-            ...(storedRegistration ? [{ registration: storedRegistration }] : []),
-            { name: { equals: trimmedName, mode: 'insensitive' as const }, cpf: { equals: trimmedCpf, mode: 'insensitive' as const } }
-          ]
+          // Visitante não tem matrícula: identifica só por nome + função.
+          OR: samePerson
         }
       });
 
@@ -130,6 +181,7 @@ export async function POST(req: Request) {
             signature: sanitizedSignature || existing.signature
           }
         });
+        await saveSurvey(tx, updated.id);
         return { attendance: updated, updated: true, quizProof: null as string | null };
       }
 
@@ -142,6 +194,7 @@ export async function POST(req: Request) {
           meetingId: meeting.id
         }
       });
+      await saveSurvey(tx, attendance.id);
       return { attendance, quizProof, updated: false };
     });
 
@@ -157,8 +210,9 @@ export async function POST(req: Request) {
     return NextResponse.json({
       success: true, data: safeAttendance, meetingId: meeting.id,
       ...(saved.quizProof ? { quizProof: saved.quizProof } : {}),
-      // Pesquisa de fixação ligada para esta lista (sala individual e cronograma do DDS Semanal).
-      survey: saved.quizProof ? await isSurveyEnabledForMeeting(meeting.id) : false,
+      // A pesquisa agora é respondida antes de gravar; não há pesquisa depois da assinatura.
+      survey: false,
+      ...(surveyPlan ? { surveyResult: { recallCorrect: surveyPlan.recallCorrect, previousTopic: surveyPlan.previous.topic } } : {}),
       updated: saved.updated
     });
   } catch (error) {

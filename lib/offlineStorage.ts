@@ -227,7 +227,9 @@ export async function syncOfflineQueue(
           visitor: item.visitor === true,
           savedSelfie: item.savedSelfie,
           savedSignature: item.savedSignature,
-          meetingId: item.meetingId
+          meetingId: item.meetingId,
+          // Assinada sem internet: não havia como carregar a pesquisa de fixação na hora.
+          offlineSync: true
         })
       });
 

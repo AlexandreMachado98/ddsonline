@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState, useEffect, Suspense } from 'react';
+import React, { useState, useEffect, useRef, Suspense } from 'react';
 import { 
   Users, CheckCircle2, Sparkles, LogOut, 
   Building2, Calendar, AlertTriangle, ArrowRight, User, 
@@ -13,7 +13,7 @@ import SignaturePad from '@/components/SignaturePad';
 import DdsLogo from '@/components/DdsLogo';
 import AttachmentManager from '@/components/AttachmentManager';
 import OfflineSyncBadge from '@/components/OfflineSyncBadge';
-import FixationSurvey from '@/components/FixationSurvey';
+import FixationSurveyFields, { EMPTY_SURVEY_ANSWERS, surveyAnswersComplete, type SurveyAnswers } from '@/components/FixationSurveyFields';
 import { useToast } from '@/components/Toast';
 import CollaboratorIdentityFields, { identityBlockMessage, type IdentityStatus } from '@/components/CollaboratorIdentityFields';
 import { 
@@ -57,8 +57,12 @@ function PresencialContent() {
   const [hasAdmitted, setHasAdmitted] = useState(false);
   const [isOfflineSubmitted, setIsOfflineSubmitted] = useState(false);
   // Pesquisa de fixação: aparece depois da assinatura (só online e só para quem tem matrícula).
-  const [surveyFor, setSurveyFor] = useState<{ attendanceId: string; proof: string } | null>(null);
-  const [surveyFinished, setSurveyFinished] = useState(true);
+  // Pesquisa de fixação ativa: o servidor devolve as perguntas e a presença só é gravada com as respostas.
+  const [pendingSurvey, setPendingSurvey] = useState<{ options: string[]; positives: string[] } | null>(null);
+  const [surveyAnswers, setSurveyAnswers] = useState<SurveyAnswers>(EMPTY_SURVEY_ANSWERS);
+  const [surveyResult, setSurveyResult] = useState<{ recallCorrect: boolean; previousTopic: string } | null>(null);
+  const surveyRef = useRef<HTMLElement | null>(null);
+  const showSurvey = () => setTimeout(() => surveyRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 80);
 
   // Restaura rascunho de preenchimento caso o celular recarregue a aba (ex: ao abrir a câmera)
   useEffect(() => {
@@ -237,6 +241,12 @@ function PresencialContent() {
       return;
     }
 
+    if (pendingSurvey && !surveyAnswersComplete(surveyAnswers)) {
+      toast.warning('Pesquisa obrigatória', 'Responda as 3 perguntas da pesquisa para concluir sua presença.');
+      showSurvey();
+      return;
+    }
+
     setIsSubmitting(true);
 
     // Se estiver explicitamente offline no dispositivo
@@ -275,21 +285,26 @@ function PresencialContent() {
           visitor: identityStatus === 'visitor',
           savedSelfie: requireSelfie ? savedSelfie || '' : '',
           savedSignature,
-          meetingId: meetingId || 'presencial'
+          meetingId: meetingId || 'presencial',
+          ...(pendingSurvey ? { survey: surveyAnswers } : {})
         })
       });
 
       const data = await res.json();
 
+      if (data.code === 'SURVEY_REQUIRED') {
+        setPendingSurvey({ options: data.options || [], positives: data.positives || [] });
+        setSurveyAnswers(EMPTY_SURVEY_ANSWERS);
+        toast.info('Falta a pesquisa', 'Responda as 3 perguntas abaixo para concluir sua presença.');
+        showSurvey();
+        return;
+      }
+
       if (data.success) {
         setIsOfflineSubmitted(false);
-        if (data.data?.id && data.quizProof && data.survey !== false) {
-          setSurveyFor({ attendanceId: data.data.id, proof: data.quizProof });
-          setSurveyFinished(false);
-        } else {
-          setSurveyFor(null);
-          setSurveyFinished(true);
-        }
+        setSurveyResult(data.surveyResult || null);
+        setPendingSurvey(null);
+        setSurveyAnswers(EMPTY_SURVEY_ANSWERS);
         setHasAdmitted(true);
         try { 
           sessionStorage.removeItem('dds_participant_draft'); 
@@ -338,8 +353,9 @@ function PresencialContent() {
     setSavedSignature(null);
     setIsOfflineSubmitted(false);
     setHasAdmitted(false);
-    setSurveyFor(null);
-    setSurveyFinished(true);
+    setPendingSurvey(null);
+    setSurveyAnswers(EMPTY_SURVEY_ANSWERS);
+    setSurveyResult(null);
     try { sessionStorage.removeItem('dds_participant_draft'); } catch {}
   };
 
@@ -454,12 +470,16 @@ function PresencialContent() {
             </strong></p>
           </div>
 
-          {surveyFor && !isOfflineSubmitted && (
-            <FixationSurvey attendanceId={surveyFor.attendanceId} proof={surveyFor.proof} onFinished={() => setSurveyFinished(true)}/>
+          {surveyResult && (
+            <div className={`rounded-2xl border p-4 text-left space-y-1 ${surveyResult.recallCorrect ? 'border-emerald-500/30 bg-emerald-500/10' : 'border-amber-500/30 bg-amber-500/10'}`}>
+              <p className={`text-sm font-black ${surveyResult.recallCorrect ? 'text-emerald-300' : 'text-amber-300'}`}>
+                {surveyResult.recallCorrect ? 'Pesquisa enviada. Você lembrou do tema anterior!' : 'Pesquisa enviada.'}
+              </p>
+              <p className="text-xs text-slate-300">O tema do seu DDS anterior foi: <strong className="text-white">{surveyResult.previousTopic}</strong>.</p>
+            </div>
           )}
 
-          {/* Os próximos passos aparecem depois da pesquisa (quando houver). */}
-          {surveyFinished && <div className="space-y-2 pt-2">
+          <div className="space-y-2 pt-2">
             {weeklyQuizToken && !isOfflineSubmitted && (
               <Link href={`/questionario/${weeklyQuizToken}`} className="block">
                 <span className="w-full py-3.5 bg-white hover:bg-emerald-50 text-slate-950 font-black text-sm rounded-2xl transition-colors shadow-lg flex items-center justify-center gap-2 min-h-[44px]">
@@ -490,7 +510,7 @@ function PresencialContent() {
                 Concluir e Sair
               </button>
             </Link>
-          </div>}
+          </div>
 
           <footer className="pt-2 text-center">
             <p className="text-[10px] text-slate-500 break-words">
@@ -650,6 +670,13 @@ function PresencialContent() {
           <SignaturePad onConfirm={(sig) => setSavedSignature(sig)} />
         </section>
 
+        {/* PESQUISA DE FIXAÇÃO (ativa nesta lista): obrigatória para concluir a presença */}
+        {pendingSurvey && (
+        <section ref={surveyRef} className="scroll-mt-4 bg-slate-900/90 backdrop-blur-md p-5 sm:p-6 rounded-3xl border border-sky-500/40 shadow-xl">
+          <FixationSurveyFields required options={pendingSurvey.options} positives={pendingSurvey.positives} value={surveyAnswers} onChange={setSurveyAnswers}/>
+        </section>
+        )}
+
         {/* AVISO DE PRIVACIDADE E CIÊNCIA DO PARTICIPANTE */}
         <div className="bg-slate-900/60 border border-slate-800/80 rounded-2xl p-3.5 text-[11px] text-slate-400 space-y-1.5 leading-relaxed">
           <p className="flex items-center gap-1.5 font-bold text-slate-300 text-[11px]">
@@ -684,7 +711,7 @@ function PresencialContent() {
             </>
           ) : (
             <>
-              Confirmar Presença no DDS <ArrowRight size={18} />
+              {pendingSurvey ? 'Enviar Pesquisa e Confirmar Presença' : 'Confirmar Presença no DDS'} <ArrowRight size={18} />
             </>
           )}
         </button>

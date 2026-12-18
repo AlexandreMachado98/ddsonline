@@ -299,7 +299,7 @@ function ScheduleCard({ schedule, reload, onError, flash }: { schedule: Schedule
               run(() => callApi('PATCH', { action: 'update_schedule', id: schedule.id, active: !schedule.active }), schedule.active ? 'Link desativado.' : 'Link ativado.');
             }} className={`rounded-lg border px-3 py-2 text-xs font-bold inline-flex items-center gap-1.5 ${schedule.active ? 'border-slate-200 text-slate-600' : 'border-emerald-300 bg-emerald-50 text-emerald-700'}`}><Power size={14}/> {schedule.active ? 'Desativar' : 'Ativar link'}</button>
             <button type="button" disabled={busy} role="switch" aria-checked={schedule.fixationSurvey !== false}
-              title="Pesquisa de fixação ao final de cada lista de presença deste cronograma"
+              title="Pesquisa de fixação obrigatória: com ela ligada, a presença só é registrada depois que o colaborador responde"
               onClick={() => {
                 const on = schedule.fixationSurvey !== false;
                 run(() => callApi('PATCH', { action: 'update_schedule', id: schedule.id, fixationSurvey: !on }),
