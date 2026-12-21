@@ -261,6 +261,8 @@ function AdminPanelContent() {
           createdAt: editForm.createdAt ? new Date(editForm.createdAt).toISOString() : undefined,
           endedAt: editForm.endedAt ? new Date(editForm.endedAt).toISOString() : null,
           instructorName: editForm.instructorName,
+          // Local / unidade: vazio tira a informação da lista e da ata.
+          farm: editForm.farm,
           classification: editForm.classification,
           objective: editForm.objective,
           programmaticContent: editForm.programmaticContent,
@@ -290,7 +292,7 @@ function AdminPanelContent() {
   const [toast, setToast] = useState<{ show: boolean; message: string; type: 'success' | 'error' | 'info' }>({ show: false, message: '', type: 'info' });
   const [confirmDialog, setConfirmDialog] = useState<{ title: string; message: string; onConfirm: () => void } | null>(null);
   const [editingMeeting, setEditingMeeting] = useState<any>(null);
-  const [editForm, setEditForm] = useState({ createdAt: '', endedAt: '', instructorName: '', classification: 'DDS', objective: '', programmaticContent: '' });
+  const [editForm, setEditForm] = useState({ createdAt: '', endedAt: '', instructorName: '', classification: 'DDS', objective: '', programmaticContent: '', farm: '' });
 
   const showToast = (message: string, type: 'success' | 'error' | 'info' = 'info') => {
     setToast({ show: true, message, type });
@@ -658,7 +660,8 @@ function AdminPanelContent() {
       instructorName: m.instructorName || '',
       classification: m.classification || 'DDS',
       objective: m.objective || '',
-      programmaticContent: m.programmaticContent || ''
+      programmaticContent: m.programmaticContent || '',
+      farm: m.farm || ''
     });
 
     if (m.attachments && m.attachments.length > 0 && m.id) {
@@ -949,6 +952,18 @@ function AdminPanelContent() {
                 
 
                 <div>
+                  <label className="block text-[11px] font-bold text-slate-300 uppercase tracking-wider mb-1">Local / Unidade (opcional)</label>
+                  <input
+                    type="text"
+                    maxLength={150}
+                    value={editForm.farm}
+                    onChange={(e) => setEditForm({...editForm, farm: e.target.value})}
+                    placeholder="Ex.: Fazenda Santa Clara. Deixe vazio para tirar."
+                    className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3.5 py-3 text-base sm:text-xs text-white font-bold focus:border-emerald-500 outline-none min-h-[44px]"
+                  />
+                </div>
+
+                <div>
                   <label className="block text-[11px] font-bold text-slate-300 uppercase tracking-wider mb-1">Objetivo</label>
                   <textarea
                     rows={2}
@@ -1165,7 +1180,8 @@ function AdminPanelContent() {
                       instructorName: activeMeeting.instructorName || activeMeeting.organizer?.name || '',
                       classification: activeMeeting.classification || 'DDS',
                       objective: activeMeeting.objective || '',
-                      programmaticContent: activeMeeting.programmaticContent || ''
+                      programmaticContent: activeMeeting.programmaticContent || '',
+                      farm: activeMeeting.farm || ''
                     });
                   }}
                   className="w-full px-3 py-2.5 bg-slate-950/70 hover:bg-slate-900 text-white rounded-xl font-bold transition-all flex items-center justify-center gap-1.5 shadow-sm text-xs cursor-pointer border border-slate-700/80 min-h-[42px] active:scale-[0.98]"
@@ -1530,6 +1546,18 @@ function AdminPanelContent() {
                   value={editForm.instructorName}
                   onChange={(e) => setEditForm({...editForm, instructorName: e.target.value})}
                   placeholder={currentUser?.name || 'Nome do Instrutor'}
+                  className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3.5 py-3 text-xs sm:text-sm text-slate-900 font-bold focus:bg-white focus:border-blue-600 outline-none min-h-[44px]"
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-bold text-slate-700 uppercase tracking-wider mb-1">Local / Unidade (opcional)</label>
+                <input
+                  type="text"
+                  maxLength={150}
+                  value={editForm.farm}
+                  onChange={(e) => setEditForm({...editForm, farm: e.target.value})}
+                  placeholder="Ex.: Fazenda Santa Clara. Deixe vazio para tirar."
                   className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3.5 py-3 text-xs sm:text-sm text-slate-900 font-bold focus:bg-white focus:border-blue-600 outline-none min-h-[44px]"
                 />
               </div>

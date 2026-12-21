@@ -555,7 +555,7 @@ export async function PUT(req: Request) {
     const body = await req.json().catch(() => ({}));
     const { 
       action, meetingId, groupPhoto, status, createdAt, endedAt, 
-      instructorName, classification, objective, programmaticContent, attachments 
+      instructorName, classification, objective, programmaticContent, attachments, farm 
     } = body;
 
     // --- RECURSO: PURGA MANUAL IMEDIATA SOB DEMANDA ---
@@ -841,6 +841,8 @@ export async function PUT(req: Request) {
     if (createdAt) updateData.createdAt = new Date(createdAt);
     if (endedAt !== undefined) updateData.endedAt = endedAt ? new Date(endedAt) : null;
     if (instructorName !== undefined) updateData.instructorName = instructorName;
+    // Local / unidade: texto livre; vazio tira a informação (a lista e a ata deixam de mostrar).
+    if (farm !== undefined) updateData.farm = String(farm ?? '').slice(0, 150).trim();
     if (classification !== undefined) updateData.classification = (classification === 'Treinamento' || classification === 'Campanha') ? classification : 'DDS';
     if (objective !== undefined) updateData.objective = objective ? String(objective).slice(0, 1000).trim() : null;
     if (programmaticContent !== undefined) {
@@ -849,7 +851,7 @@ export async function PUT(req: Request) {
 
     // Se nenhum status específico foi passado e não é apenas foto/anexos, o padrão é encerrar (ENDED)
     const isJustEditing = !status && groupPhoto === undefined && attachments === undefined && 
-      (instructorName !== undefined || classification !== undefined || objective !== undefined || programmaticContent !== undefined || createdAt || endedAt !== undefined);
+      (instructorName !== undefined || farm !== undefined || classification !== undefined || objective !== undefined || programmaticContent !== undefined || createdAt || endedAt !== undefined);
     if (!status && groupPhoto === undefined && attachments === undefined && !isJustEditing) {
       updateData.status = 'ENDED';
     }
