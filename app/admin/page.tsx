@@ -269,7 +269,15 @@ function AdminPanelContent() {
       });
       const data = await res.json();
       if (data.success) {
-        showToast('DDS atualizado com sucesso!', 'success');
+        // Data alterada para trás: a lista sai do topo e, sem filtro, pode ficar fora dos mais recentes.
+        const movedTo = editForm.createdAt ? new Date(editForm.createdAt) : null;
+        const movedBack = movedTo && editingMeeting.createdAt && movedTo.getTime() < new Date(editingMeeting.createdAt).getTime() - 24 * 60 * 60 * 1000;
+        showToast(
+          movedBack
+            ? `DDS atualizado. A data mudou para ${movedTo!.toLocaleDateString('pt-BR')}: se não aparecer na lista, filtre por essa data.`
+            : 'DDS atualizado com sucesso!',
+          'success',
+        );
         setEditingMeeting(null);
         if (data.meeting) {
           if (activeMeeting && activeMeeting.id === data.meeting.id) {
@@ -290,6 +298,8 @@ function AdminPanelContent() {
   const [toast, setToast] = useState<{ show: boolean; message: string; type: 'success' | 'error' | 'info' }>({ show: false, message: '', type: 'info' });
   const [confirmDialog, setConfirmDialog] = useState<{ title: string; message: string; onConfirm: () => void } | null>(null);
   const [editingMeeting, setEditingMeeting] = useState<any>(null);
+  // O histórico sem filtro traz só os DDS mais recentes: avisa que os mais antigos aparecem pelo filtro de datas.
+  const [historyTruncated, setHistoryTruncated] = useState(false);
   const [editForm, setEditForm] = useState({ createdAt: '', endedAt: '', instructorName: '', classification: 'DDS', objective: '', programmaticContent: '' });
 
   const showToast = (message: string, type: 'success' | 'error' | 'info' = 'info') => {
@@ -350,6 +360,7 @@ function AdminPanelContent() {
         }
         if (!activeOnly && data.history) {
           setMeetingHistory(data.history);
+          setHistoryTruncated(Boolean(data.historyTruncated));
         }
 
         if (t0 > 0 && typeof performance !== 'undefined') {
@@ -2015,6 +2026,13 @@ function AdminPanelContent() {
           </div>
 
           {/* Lista de Reuniões */}
+          {historyTruncated && (
+            <div className="mb-3 rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-900">
+              {startDate || endDate
+                ? 'Muitos DDS neste período: mostrando os 500 mais recentes. Diminua o período do filtro para ver os demais.'
+                : 'Mostrando os 50 DDS mais recentes. Para ver DDS mais antigos (ou um DDS com a data alterada), use o filtro de datas acima.'}
+            </div>
+          )}
           {meetingHistory.length === 0 ? (
             <div className="p-12 text-center text-slate-400 text-xs border border-dashed border-slate-200 rounded-2xl">
               Nenhum DDS registrado no histórico até o momento.
