@@ -412,7 +412,7 @@ function WeekTable({ week, busy, run, onEdit, onNext, onDelete, onError, reload 
           <tbody>{week.themes.map(t => {
             const until = t.state === 'REOPENED' && t.reopenUntil ? t.reopenUntil : t.closesAt;
             return <React.Fragment key={t.id}>
-              <tr className={`border-b border-slate-100 last:border-0 ${t.state === 'OPEN' ? 'bg-emerald-50/60' : t.state === 'REOPENED' ? 'bg-blue-50/60' : ''}`}>
+              <tr className={`border-b border-slate-100 last:border-0 ${t.highlight && t.state !== 'CLOSED' ? 'theme-row-alert' : ''} ${t.state === 'OPEN' ? 'bg-emerald-50/60' : t.state === 'REOPENED' ? 'bg-blue-50/60' : ''}`}>
                 <td className="py-2.5 px-3 font-extrabold text-slate-800 whitespace-nowrap">{WEEKDAYS[new Date(t.opensAt).getDay()]}</td>
                 <td className="py-2.5 px-3 font-semibold text-slate-800 min-w-[200px]">
                   {t.topic}
