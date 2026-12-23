@@ -3,8 +3,7 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   CalendarDays, Check, ChevronDown, ChevronRight, ClipboardCheck, Copy, Download, Eraser, ExternalLink, Link2, Loader2, Lock, Pencil,
-  FileDown, Image as ImageIcon, Plus, Power, QrCode, RefreshCw, RotateCcw, Table2, Trash2, Users, X
-} from 'lucide-react';
+  FileDown, Image as ImageIcon, Plus, Power, QrCode, RefreshCw, RotateCcw, Table2, Trash2, Users, X, AlertTriangle, ArrowLeftRight } from 'lucide-react';
 import { QRCodeCanvas } from 'qrcode.react';
 import AttachmentManager, { type DdsAttachment } from '@/components/AttachmentManager';
 import {
@@ -18,6 +17,7 @@ type Theme = {
   state: ThemeState; availableUntil: string | null; meetingId: string | null; signatures: number;
   quizSourceId: string | null; quizTitle: string | null; quizToken: string | null; quizResponses: number;
   attachmentCount: number;
+  highlight: boolean;
 };
 type QuizOption = { id: string; title: string; isTemplate: boolean; questions: number };
 type Week = { id: string; startsAt: string; endsAt: string; themes: Theme[] };
@@ -370,6 +370,7 @@ function WeekTable({ week, busy, run, onEdit, onNext, onDelete, onError, reload 
   onEdit: () => void; onNext: () => void; onDelete: () => void; onError: (m: string) => void; reload: () => Promise<void>;
 }) {
   const [reopenId, setReopenId] = useState<string | null>(null);
+  const [swapId, setSwapId] = useState<string | null>(null);
   const [imagesId, setImagesId] = useState<string | null>(null);
   const [signaturesId, setSignaturesId] = useState<string | null>(null);
   const [pdfBusyId, setPdfBusyId] = useState<string | null>(null);
@@ -420,10 +421,30 @@ function WeekTable({ week, busy, run, onEdit, onNext, onDelete, onError, reload 
                   {t.state !== 'LOCKED' && <button type="button" onClick={() => setSignaturesId(signaturesId === t.id ? null : t.id)} className={`rounded-lg border px-2.5 py-1.5 text-xs font-bold inline-flex items-center gap-1 ${signaturesId === t.id ? 'border-emerald-300 bg-emerald-50 text-emerald-800' : 'border-slate-200 text-slate-700'}`}><Users size={12}/> Assinaturas</button>}
                   {t.meetingId && t.signatures > 0 && <button type="button" disabled={pdfBusyId === t.id} onClick={() => downloadPdf(t)} title={t.state === 'OPEN' || t.state === 'REOPENED' ? 'Baixar lista parcial (tema ainda aberto)' : 'Baixar ata / lista de presença'} aria-label="Baixar lista de presença em PDF" className="rounded-lg border border-slate-200 px-2 py-1.5 text-xs font-bold text-slate-700 inline-flex items-center gap-1 disabled:opacity-60">{pdfBusyId === t.id ? <Loader2 size={13} className="animate-spin"/> : <FileDown size={13}/>}</button>}
                   <button type="button" onClick={() => setImagesId(imagesId === t.id ? null : t.id)} title="Imagens do tema" aria-label="Imagens do tema" className={`rounded-lg border px-2 py-1.5 text-xs font-bold inline-flex items-center gap-1 ${imagesId === t.id ? 'border-emerald-300 bg-emerald-50 text-emerald-800' : 'border-slate-200 text-slate-700'}`}><ImageIcon size={13}/>{t.attachmentCount > 0 ? t.attachmentCount : ''}</button>
+                  {t.state !== 'CLOSED' && <button type="button" disabled={busy} onClick={() => run(() => callApi('PATCH', { action: 'set_theme_highlight', themeId: t.id, highlight: !t.highlight }), t.highlight ? 'Destaque desligado.' : 'Tema destacado: as bordas piscam no link até o colaborador assinar.')}
+                    title={t.highlight ? 'Desligar o alerta piscante' : 'Destacar com bordas zebradas piscando no link, como comunicado urgente'}
+                    className={`rounded-lg border px-2.5 py-1.5 text-xs font-bold inline-flex items-center gap-1 ${t.highlight ? 'border-red-300 bg-red-50 text-red-700' : 'border-slate-200 text-slate-700'}`}>
+                    <AlertTriangle size={12}/> {t.highlight ? 'Destacado' : 'Destacar'}
+                  </button>}
+                  {t.state === 'LOCKED' && week.themes.some(o => o.id !== t.id && o.state === 'LOCKED') && <button type="button" onClick={() => setSwapId(swapId === t.id ? null : t.id)} title="Trocar este tema de dia com outro tema que ainda não abriu" className={`rounded-lg border px-2.5 py-1.5 text-xs font-bold inline-flex items-center gap-1 ${swapId === t.id ? 'border-violet-300 bg-violet-50 text-violet-800' : 'border-slate-200 text-slate-700'}`}><ArrowLeftRight size={12}/> Trocar dia</button>}
                   {t.state === 'CLOSED' && <button type="button" onClick={() => { setReopenId(reopenId === t.id ? null : t.id); setReopenHours(24); }} className="rounded-lg border border-amber-200 bg-amber-50 px-2.5 py-1.5 text-xs font-extrabold text-amber-800 inline-flex items-center gap-1"><RotateCcw size={12}/> Reabrir</button>}
                   {t.state === 'REOPENED' && <button type="button" disabled={busy} onClick={() => run(() => callApi('PATCH', { action: 'close_theme', themeId: t.id }), 'Reabertura encerrada. A ata foi atualizada.')} className="rounded-lg border border-slate-200 px-2.5 py-1.5 text-xs font-bold text-slate-700">Encerrar</button>}
                 </div></td>
               </tr>
+              {swapId === t.id && <tr className="bg-violet-50 border-b border-violet-100"><td colSpan={6} className="px-3 py-3 space-y-2">
+                <p className="text-sm text-slate-700"><b>Trocar &quot;{t.topic}&quot; ({WEEKDAYS[new Date(t.opensAt).getDay()]}) de dia</b><br/>
+                  <span className="text-xs text-slate-500">Os dois temas trocam de lugar com objetivo, questionário, imagens e destaque. Os horários de cada dia continuam os mesmos. Só aparecem os dias que ainda não abriram.</span></p>
+                <div className="flex flex-wrap gap-2">
+                  {week.themes.filter(o => o.id !== t.id && o.state === 'LOCKED').map(o => (
+                    <button key={o.id} type="button" disabled={busy} onClick={async () => { if (await run(() => callApi('PATCH', { action: 'swap_themes', themeId: t.id, otherThemeId: o.id }), `Trocado: "${t.topic}" foi para ${WEEKDAYS[new Date(o.opensAt).getDay()]}.`)) setSwapId(null); }}
+                      className="rounded-lg border border-violet-200 bg-white px-3 py-2 text-left text-xs hover:border-violet-400 disabled:opacity-60">
+                      <span className="block font-extrabold text-violet-800 inline-flex items-center gap-1"><ArrowLeftRight size={12}/> Trocar com {WEEKDAYS[new Date(o.opensAt).getDay()]}</span>
+                      <span className="block text-slate-600 max-w-[220px] truncate">{o.topic}</span>
+                    </button>
+                  ))}
+                  <button type="button" onClick={() => setSwapId(null)} className="rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs font-bold text-slate-600">Cancelar</button>
+                </div>
+              </td></tr>}
               {signaturesId === t.id && <tr className="bg-white border-b border-slate-200"><td colSpan={6} className="px-3 py-3">
                 <LiveSignatures themeId={t.id} topic={t.topic} onError={onError} onDownloadPdf={() => downloadPdf(t)} pdfBusy={pdfBusyId === t.id}
                   onCountChange={n => { if (n !== t.signatures) reload(); }}/>

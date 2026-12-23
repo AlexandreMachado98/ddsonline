@@ -644,6 +644,7 @@ model DdsScheduleTheme {
   closesAt            DateTime        // = abertura do tema seguinte
   reopenUntil         DateTime?       // reabertura manual pelo organizador
   quizSourceId        String?         // questionário (modelo ou avulso) copiado para o DDS do tema ao abrir
+  highlight           Boolean         @default(false) // alerta zebrado piscante no link até o colaborador assinar
   meetingId           String?         @unique
   meeting             Meeting?        @relation(fields: [meetingId], references: [id], onDelete: SetNull)
   attachments         DdsScheduleThemeAttachment[]

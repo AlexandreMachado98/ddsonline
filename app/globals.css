@@ -105,65 +105,99 @@ p, span, h1, h2, h3, h4, h5, h6, a, button, label, strong, em, b, i, div, td, th
 /* Alerta piscante dos comunicados (link do DDS Semanal e tela de assinatura) */
 /* Ritmo abaixo de 3 piscadas por segundo (limite de segurança para pessoas   */
 /* sensíveis a luz piscante). Com "reduzir movimento", a borda fica fixa.     */
+/*                                                                           */
+/* Desempenho: as animações mexem só em opacidade de camadas próprias        */
+/* (will-change), que a placa de vídeo do celular compõe sem redesenhar a     */
+/* página. Animar sombra ou cor de borda forçava o redesenho do cartão a cada */
+/* quadro e travava a rolagem em celulares mais simples.                     */
 /* ------------------------------------------------------------------------- */
 
-/* Urgente: moldura zebrada vermelho/amarelo, como fita de sinalização, que
-   inverte as cores 2 vezes por segundo. */
+/* Urgente: moldura zebrada vermelho/amarelo, como fita de sinalização. Uma
+   segunda camada com as cores invertidas acende e apaga 2 vezes por segundo,
+   e um brilho vermelho pulsa em volta. */
 .notice-alert-urgent {
   position: relative;
+  isolation: isolate;
   padding: 6px;
   border-radius: 1.25rem;
   background: repeating-linear-gradient(-45deg, #dc2626 0 12px, #facc15 12px 24px);
-  animation: notice-glow-red 1s ease-in-out infinite;
 }
-.notice-alert-urgent::before {
+.notice-alert-urgent::before,
+.notice-alert-urgent::after {
   content: '';
   position: absolute;
   inset: 0;
   border-radius: inherit;
+  pointer-events: none;
+  will-change: opacity;
+}
+.notice-alert-urgent::before {
   background: repeating-linear-gradient(-45deg, #facc15 0 12px, #dc2626 12px 24px);
-  animation: notice-swap 1s steps(1, end) infinite;
+  animation: notice-blink 1s steps(1, end) infinite;
+}
+.notice-alert-urgent::after {
+  z-index: -1;
+  box-shadow: 0 0 22px 6px rgba(220, 38, 38, 0.5);
+  animation: notice-fade 1s ease-in-out infinite;
 }
 .notice-alert-urgent > * { position: relative; z-index: 1; }
 
-/* Comunicado: borda âmbar pulsando. */
-.notice-alert-aviso {
-  border-color: #f59e0b !important;
-  animation: notice-pulse-amber 1.6s ease-in-out infinite;
+/* Comunicado (âmbar) e treinamento (azul): borda fixa na cor do tipo e um
+   contorno com brilho por fora que acende e apaga. */
+.notice-alert-aviso,
+.notice-alert-treino { position: relative; }
+.notice-alert-aviso { border-color: #f59e0b !important; }
+.notice-alert-treino { border-color: #3b82f6 !important; }
+.notice-alert-aviso::after,
+.notice-alert-treino::after {
+  content: '';
+  position: absolute;
+  inset: -6px;
+  border-radius: 1.4rem;
+  pointer-events: none;
+  will-change: opacity;
 }
-
-/* Treinamento: brilho azul suave. */
-.notice-alert-treino {
-  border-color: #3b82f6 !important;
-  animation: notice-glow-blue 2.4s ease-in-out infinite;
+.notice-alert-aviso::after {
+  border: 3px solid #d97706;
+  box-shadow: 0 0 0 4px rgba(245, 158, 11, 0.35);
+  animation: notice-fade 1.6s ease-in-out infinite;
+}
+.notice-alert-treino::after {
+  border: 3px solid #2563eb;
+  box-shadow: 0 0 18px 4px rgba(59, 130, 246, 0.35);
+  animation: notice-fade 2.4s ease-in-out infinite;
 }
 
 /* Moldura da tela de assinatura (fixa nas bordas da tela, não bloqueia toques). */
-.notice-frame { position: fixed; inset: 0; pointer-events: none; z-index: 60; border-width: 6px; border-style: solid; }
-.notice-frame-urgent { border-color: #dc2626; animation: notice-frame-red 1s steps(1, end) infinite; }
-.notice-frame-aviso { border-color: #f59e0b; animation: notice-pulse-amber 1.6s ease-in-out infinite; }
-.notice-frame-treino { border-color: #3b82f6; animation: notice-glow-blue 2.4s ease-in-out infinite; }
+.notice-frame {
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  z-index: 60;
+  border-width: 6px;
+  border-style: solid;
+  will-change: opacity;
+}
+.notice-frame-urgent { border-color: #dc2626; }
+.notice-frame-urgent::after {
+  content: '';
+  position: absolute;
+  inset: -6px;
+  border: 6px solid #facc15;
+  will-change: opacity;
+  animation: notice-blink 1s steps(1, end) infinite;
+}
+.notice-frame-aviso { border-color: #f59e0b; animation: notice-fade-frame 1.6s ease-in-out infinite; }
+.notice-frame-treino { border-color: #3b82f6; animation: notice-fade-frame 2.4s ease-in-out infinite; }
 
-@keyframes notice-swap { 0% { opacity: 0; } 50% { opacity: 1; } }
-@keyframes notice-glow-red {
-  0%, 100% { box-shadow: 0 0 0 0 rgba(220, 38, 38, 0.55); }
-  50% { box-shadow: 0 0 22px 6px rgba(220, 38, 38, 0.45); }
-}
-@keyframes notice-pulse-amber {
-  0%, 100% { border-color: #fcd34d; box-shadow: 0 0 0 0 rgba(245, 158, 11, 0); }
-  50% { border-color: #d97706; box-shadow: 0 0 0 7px rgba(245, 158, 11, 0.35); }
-}
-@keyframes notice-glow-blue {
-  0%, 100% { border-color: #93c5fd; box-shadow: 0 0 0 0 rgba(59, 130, 246, 0); }
-  50% { border-color: #2563eb; box-shadow: 0 0 18px 4px rgba(59, 130, 246, 0.35); }
-}
-@keyframes notice-frame-red { 0% { border-color: #dc2626; } 50% { border-color: #facc15; } }
+@keyframes notice-blink { 0% { opacity: 0; } 50% { opacity: 1; } }
+@keyframes notice-fade { 0%, 100% { opacity: 0; } 50% { opacity: 1; } }
+@keyframes notice-fade-frame { 0%, 100% { opacity: 0.35; } 50% { opacity: 1; } }
 
 @media (prefers-reduced-motion: reduce) {
-  .notice-alert-urgent, .notice-alert-urgent::before,
-  .notice-alert-aviso, .notice-alert-treino,
-  .notice-frame-urgent, .notice-frame-aviso, .notice-frame-treino { animation: none !important; }
-  .notice-alert-urgent::before { opacity: 0; }
-  .notice-alert-aviso { border-color: #d97706 !important; box-shadow: 0 0 0 4px rgba(245, 158, 11, 0.35); }
-  .notice-alert-treino { border-color: #2563eb !important; box-shadow: 0 0 0 4px rgba(59, 130, 246, 0.3); }
+  .notice-alert-urgent::before, .notice-alert-urgent::after,
+  .notice-alert-aviso::after, .notice-alert-treino::after,
+  .notice-frame, .notice-frame-urgent::after { animation: none !important; }
+  .notice-alert-urgent::before, .notice-frame-urgent::after { opacity: 0; }
+  .notice-alert-urgent::after, .notice-alert-aviso::after, .notice-alert-treino::after { opacity: 1; }
 }
