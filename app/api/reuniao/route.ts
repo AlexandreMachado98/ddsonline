@@ -10,6 +10,18 @@ import { companyIdForMeeting } from '@/lib/collaborators';
 import { companyRequiresSelfie, meetingSelfieOverrides, requireSelfieByCompany, setMeetingSelfie } from '@/lib/selfiePolicy';
 import { validateBase64Image, validateAttachment } from '@/lib/fileValidation';
 
+
+/** Histórico de DDS: quantos vêm sem filtro (os mais recentes) e o teto com filtro de datas. */
+const HISTORY_RECENT_LIMIT = 50;
+const HISTORY_FILTERED_LIMIT = 500;
+
+/** "2026-12-10" vira o começo (ou o fim) do dia no horário de Brasília (UTC-3). Valor inválido: null. */
+function brazilDay(value: string | null | undefined, endOfDay: boolean): Date | null {
+  if (!value || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return null;
+  const d = new Date(`${value}T${endOfDay ? '23:59:59.999' : '00:00:00.000'}-03:00`);
+  return Number.isNaN(d.getTime()) ? null : d;
+}
+
 export const dynamic = 'force-dynamic';
 
 let dbInitialized = false;
@@ -345,22 +357,22 @@ export async function GET(req: Request) {
         : { organizerId: sessionUser.id })
     };
 
-    if (startDate || endDate) {
+    // Dias inteiros no horário de Brasília: um DDS às 22h não pode cair no dia seguinte (UTC).
+    const historyStart = brazilDay(startDate, false);
+    const historyEnd = brazilDay(endDate, true);
+    if (historyStart || historyEnd) {
       historyWhere.createdAt = {};
-      if (startDate) {
-        historyWhere.createdAt.gte = new Date(startDate);
-      }
-      if (endDate) {
-        const end = new Date(endDate);
-        end.setHours(23, 59, 59, 999);
-        historyWhere.createdAt.lte = end;
-      }
+      if (historyStart) historyWhere.createdAt.gte = historyStart;
+      if (historyEnd) historyWhere.createdAt.lte = historyEnd;
     }
+    // Sem filtro: os mais recentes. Com filtro de datas, o período todo (até o teto), para que uma lista com a
+    // data alterada para trás sempre apareça ao filtrar pelo dia dela.
+    const historyLimit = historyStart || historyEnd ? HISTORY_FILTERED_LIMIT : HISTORY_RECENT_LIMIT;
 
     const historyPromise = prisma.meeting.findMany({
       where: historyWhere,
       orderBy: { createdAt: 'desc' },
-      take: 50,
+      take: historyLimit + 1,
       select: {
         id: true,
         topic: true,
@@ -409,14 +421,17 @@ export async function GET(req: Request) {
     });
 
     // Execução paralela ultrarrápida no banco
-    const [activeMeetings, history] = await Promise.all([
+    const [activeMeetings, historyPlusOne] = await Promise.all([
       activeMeetingPromise.then(withSelfiePolicy).then(withMeetingSurveyFlag),
       historyPromise.then(withSelfiePolicy).then(withMeetingSurveyFlag)
     ]);
 
     // Regra de foto da empresa do usuário: valor inicial da chave "Foto obrigatória" ao criar uma sala.
     const companyRequireSelfie = await companyRequiresSelfie(sessionUser.companyId);
-    return NextResponse.json({ success: true, meeting: activeMeetings[0] || null, activeMeetings, history, companyRequireSelfie });
+    // Mais registros que o limite: o painel avisa para usar o filtro de datas (os mais antigos não vêm na lista).
+    const historyTruncated = historyPlusOne.length > historyLimit;
+    const history = historyTruncated ? historyPlusOne.slice(0, historyLimit) : historyPlusOne;
+    return NextResponse.json({ success: true, meeting: activeMeetings[0] || null, activeMeetings, history, historyTruncated, historyLimit, companyRequireSelfie });
 
   } catch (error) {
     console.error("Erro no GET /api/reuniao:", error);
