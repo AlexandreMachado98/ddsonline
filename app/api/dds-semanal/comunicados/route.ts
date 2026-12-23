@@ -19,7 +19,7 @@ import { getAuthenticatedUser } from '@/lib/auth';
 import { ensureDdsScheduleTables } from '@/lib/ddsScheduleTables';
 import { syncNotices, copyNoticeAttachmentsToMeeting } from '@/lib/ddsNoticeSync';
 import { validateAttachment } from '@/lib/fileValidation';
-import { getNoticeState, isNoticeKind, validateNoticeWindow, MAX_NOTICE_ATTACHMENTS } from '@/lib/ddsNotice';
+import { getNoticeState, isNoticeKind, validateNoticeWindow, MAX_NOTICE_ATTACHMENTS, noticeHighlighted } from '@/lib/ddsNotice';
 
 export const dynamic = 'force-dynamic';
 
@@ -65,6 +65,7 @@ function serialize(notice: any, now: Date) {
   return {
     id: notice.id, kind: notice.kind, title: notice.title, message: notice.message,
     opensAt: notice.opensAt, closesAt: notice.closesAt, state: getNoticeState(notice, now),
+    highlight: noticeHighlighted(notice),
     meetingId: notice.meetingId, organizerName: notice.organizer?.name || null,
     schedules: notice.schedules.map((s: any) => ({ id: s.schedule.id, name: s.schedule.name, farm: s.schedule.farm })),
     signatures: notice.meeting?._count?.attendees ?? 0,
@@ -184,6 +185,7 @@ export async function POST(req: Request) {
     const notice = await prisma.ddsNotice.create({
       data: {
         kind, title, message, opensAt, closesAt,
+        highlight: typeof body.highlight === 'boolean' ? body.highlight : null,
         organizerId: user.id,
         companyId: schedules.companyId ?? user.companyId ?? null,
         schedules: { create: schedules.ids.map(scheduleId => ({ scheduleId })) }
@@ -228,6 +230,8 @@ export async function PATCH(req: Request) {
         return json('O comunicado já está aberto: só é possível mudar o encerramento e as programações.', 400);
       }
       if (body.closesAt !== undefined) data.closesAt = new Date(body.closesAt);
+      // O alerta piscante só muda a aparência no link: pode ser ligado ou desligado com o comunicado no ar.
+      if (typeof body.highlight === 'boolean') data.highlight = body.highlight;
       const opensAt = (data.opensAt as Date) || notice.opensAt;
       const closesAt = (data.closesAt as Date) || notice.closesAt;
       const windowError = validateNoticeWindow(opensAt, closesAt);

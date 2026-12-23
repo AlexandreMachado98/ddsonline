@@ -7,8 +7,9 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import { useParams } from 'next/navigation';
-import { AlertTriangle, CalendarDays, ClipboardCheck, Clock3, GraduationCap, Image as ImageIcon, Loader2, Lock, Megaphone, PenTool, RefreshCw } from 'lucide-react';
+import { AlertTriangle, CalendarDays, CheckCircle2, ClipboardCheck, Clock3, GraduationCap, Image as ImageIcon, Loader2, Lock, Megaphone, PenTool, RefreshCw } from 'lucide-react';
 import DdsLogo from '@/components/DdsLogo';
+import { signedNoticeMeetings } from '@/lib/noticeSigned';
 
 type PublicTheme = {
   id: string; order: number; state: 'LOCKED' | 'OPEN' | 'REOPENED' | 'CLOSED';
@@ -19,6 +20,7 @@ type PublicTheme = {
 type PublicNotice = {
   id: string; kind: 'URGENTE' | 'AVISO' | 'TREINAMENTO' | string; title: string; message: string;
   closesAt: string; meetingId: string | null; attachmentCount: number;
+  highlight?: boolean;
 };
 
 type PublicData = {
@@ -53,6 +55,7 @@ export default function WeeklyDdsPublicPage() {
   const [loading, setLoading] = useState(true);
   const [now, setNow] = useState(Date.now());
   const offsetRef = useRef(0); // diferença entre o relógio do servidor e o do celular
+  const [signed, setSigned] = useState<Set<string>>(new Set());
 
   const load = useCallback(async () => {
     try {
@@ -70,6 +73,20 @@ export default function WeeklyDdsPublicPage() {
   }, [slug]);
 
   useEffect(() => { load(); }, [load]);
+
+  // Comunicados já assinados neste celular (o alerta para de piscar). Relê ao voltar da tela de assinatura.
+  useEffect(() => {
+    const refresh = () => setSigned(signedNoticeMeetings());
+    refresh();
+    window.addEventListener('focus', refresh);
+    window.addEventListener('pageshow', refresh);
+    document.addEventListener('visibilitychange', refresh);
+    return () => {
+      window.removeEventListener('focus', refresh);
+      window.removeEventListener('pageshow', refresh);
+      document.removeEventListener('visibilitychange', refresh);
+    };
+  }, []);
 
   // Relógio da tela e recarga automática quando um tema abre ou encerra.
   useEffect(() => {
@@ -103,6 +120,19 @@ export default function WeeklyDdsPublicPage() {
     return () => clearTimeout(timer);
   }, [data, load]);
 
+  const notices = data?.notices || [];
+  const pendingAlerts = notices.filter(n => n.highlight && n.meetingId && !signed.has(n.meetingId));
+  const urgentPending = pendingAlerts.some(n => n.kind === 'URGENTE');
+
+  // Android: vibra uma vez no primeiro toque na tela quando há comunicado urgente para assinar.
+  // (O navegador só permite vibrar depois de um toque; o iPhone não vibra por site.)
+  useEffect(() => {
+    if (!urgentPending || typeof navigator === 'undefined' || !('vibrate' in navigator)) return;
+    const once = () => { try { navigator.vibrate([250, 120, 250]); } catch { /* sem suporte */ } };
+    window.addEventListener('pointerdown', once, { once: true });
+    return () => window.removeEventListener('pointerdown', once);
+  }, [urgentPending]);
+
   const themes = data?.week?.themes || [];
   const available = [...data?.reopenedElsewhere || [], ...themes].filter(t => t.state === 'OPEN' || t.state === 'REOPENED');
 
@@ -114,6 +144,22 @@ export default function WeeklyDdsPublicPage() {
           {data && <span className="text-xs font-semibold text-slate-300 text-right truncate">{data.schedule.company || data.schedule.farm}</span>}
         </div>
       </header>
+
+      {pendingAlerts.length > 0 && (
+        <button type="button" onClick={() => document.getElementById(`aviso-${pendingAlerts[0].id}`)?.scrollIntoView({ behavior: 'smooth', block: 'start' })}
+          className={`sticky top-0 z-40 w-full text-left ${urgentPending ? 'bg-red-600' : pendingAlerts[0].kind === 'TREINAMENTO' ? 'bg-blue-600' : 'bg-amber-600'} text-white shadow-lg`}>
+          {urgentPending && <span aria-hidden className="block h-1.5 w-full bg-[repeating-linear-gradient(-45deg,#dc2626_0_10px,#facc15_10px_20px)]"/>}
+          <span className="max-w-xl mx-auto px-4 py-2.5 flex items-center gap-2 text-sm font-extrabold">
+            <AlertTriangle size={18} className="shrink-0 animate-pulse"/>
+            <span className="flex-1">
+              {pendingAlerts.length === 1
+                ? `1 ${urgentPending ? 'comunicado URGENTE' : pendingAlerts[0].kind === 'TREINAMENTO' ? 'treinamento' : 'comunicado'} para assinar`
+                : `${pendingAlerts.length} comunicados para assinar${urgentPending ? ' (há URGENTE)' : ''}`}
+            </span>
+            <span className="text-xs font-bold underline shrink-0">Ver agora</span>
+          </span>
+        </button>
+      )}
 
       <div className="max-w-xl mx-auto px-4 py-5 space-y-3">
         {loading ? (
@@ -133,6 +179,8 @@ export default function WeeklyDdsPublicPage() {
 
             {error && <p className="rounded-lg bg-amber-50 border border-amber-200 px-3 py-2 text-xs font-semibold text-amber-800">{error} Mostrando a última informação carregada.</p>}
 
+            {notices.map(n => <NoticeCard key={n.id} slug={slug} notice={n} now={now} signed={!!n.meetingId && signed.has(n.meetingId)}/>)}
+
             {available.length === 0 && (
               <div className="rounded-2xl border border-slate-200 bg-white p-5 text-center">
                 <CalendarDays className="mx-auto text-slate-300" size={30}/>
@@ -142,8 +190,6 @@ export default function WeeklyDdsPublicPage() {
                 </p>
               </div>
             )}
-
-            {(data.notices || []).map(n => <NoticeCard key={n.id} slug={slug} notice={n} now={now}/>)}
 
             {data.reopenedElsewhere.map(t => <ThemeCard key={t.id} slug={slug} theme={t} now={now} reopenedFromOtherWeek/>)}
             {themes.map(t => <ThemeCard key={t.id} slug={slug} theme={t} now={now} isToday={t.state === 'OPEN'}/>)}
@@ -163,17 +209,26 @@ const NOTICE_UI: Record<string, { label: string; box: string; badge: string; but
 };
 
 /** Comunicado, notícia ou treinamento: aparece acima do tema do dia, que continua valendo. */
-function NoticeCard({ slug, notice, now }: { slug: string; notice: PublicNotice; now: number }) {
+function NoticeCard({ slug, notice, now, signed }: { slug: string; notice: PublicNotice; now: number; signed: boolean }) {
   const ui = NOTICE_UI[notice.kind] || NOTICE_UI.AVISO;
   const [expanded, setExpanded] = useState(false);
   const long = notice.message.length > 280;
-  return (
-    <div className={`rounded-2xl border-2 px-4 py-4 space-y-2 ${ui.box}`}>
+  // Alerta piscante até assinar; depois, borda verde com o selo "Assinado".
+  const alert = notice.highlight && !signed ? notice.kind : null;
+  const box = signed ? 'border-emerald-400 bg-emerald-50' : alert === 'URGENTE' ? 'border-transparent bg-red-50' : ui.box;
+  const blink = alert === 'AVISO' ? ' notice-alert-aviso' : alert === 'TREINAMENTO' ? ' notice-alert-treino' : '';
+  const href = notice.meetingId
+    ? `/presencial?id=${encodeURIComponent(notice.meetingId)}&semana=${encodeURIComponent(slug)}${alert ? `&alerta=${encodeURIComponent(alert)}` : ''}`
+    : '';
+  const card = (
+    <div id={alert === 'URGENTE' ? undefined : `aviso-${notice.id}`} className={`scroll-mt-16 rounded-2xl border-2 px-4 py-4 space-y-2 ${box}${blink}`}>
       <div className="flex items-center justify-between gap-2">
         <span className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-[10px] font-black uppercase tracking-wider ${ui.badge}`}>
           <ui.Icon size={12}/> {ui.label}
         </span>
-        <span className="text-[11px] font-semibold text-slate-500 text-right">além do tema do dia</span>
+        {signed
+          ? <span className="inline-flex items-center gap-1 rounded-full bg-emerald-600 px-2.5 py-0.5 text-[10px] font-black uppercase text-white"><CheckCircle2 size={12}/> Assinado</span>
+          : <span className="text-[11px] font-semibold text-slate-500 text-right">além do tema do dia</span>}
       </div>
       <h2 className="text-lg font-black text-slate-900 leading-snug">{notice.title}</h2>
       <p className={`text-sm text-slate-700 whitespace-pre-line ${long && !expanded ? 'line-clamp-4' : ''}`}>{notice.message}</p>
@@ -181,14 +236,17 @@ function NoticeCard({ slug, notice, now }: { slug: string; notice: PublicNotice;
       {notice.attachmentCount > 0 && <p className="text-xs font-semibold text-slate-600 inline-flex items-center gap-1.5"><ImageIcon size={13}/> {notice.attachmentCount === 1 ? '1 arquivo' : `${notice.attachmentCount} arquivos`} para ver ao abrir</p>}
       <p className="text-xs text-slate-500 inline-flex items-center gap-1.5"><Clock3 size={13}/> Disponível até {fmtLong(notice.closesAt)} · faltam {remaining(notice.closesAt, now)}</p>
       {notice.meetingId ? (
-        <Link href={`/presencial?id=${encodeURIComponent(notice.meetingId)}&semana=${encodeURIComponent(slug)}`} className={`flex items-center justify-center gap-2 rounded-xl py-3 text-sm font-extrabold text-white ${ui.button}`}>
-          <PenTool size={16}/> Abrir e assinar ciência
+        <Link href={href} className={`flex items-center justify-center gap-2 rounded-xl py-3 text-sm font-extrabold text-white ${signed ? 'bg-slate-500 hover:bg-slate-600' : ui.button}`}>
+          {signed ? <><CheckCircle2 size={16}/> Assinado neste celular · abrir de novo</> : <><PenTool size={16}/> Abrir e assinar ciência</>}
         </Link>
       ) : (
         <p className="rounded-xl bg-white/70 py-3 text-center text-sm font-semibold text-slate-500 inline-flex w-full items-center justify-center gap-2"><Loader2 size={14} className="animate-spin"/> Preparando o comunicado...</p>
       )}
     </div>
   );
+  return alert === 'URGENTE'
+    ? <div id={`aviso-${notice.id}`} className="notice-alert-urgent scroll-mt-16">{card}</div>
+    : card;
 }
 
 function ThemeCard({ slug, theme, now, isToday, reopenedFromOtherWeek }: { slug: string; theme: PublicTheme; now: number; isToday?: boolean; reopenedFromOtherWeek?: boolean }) {
