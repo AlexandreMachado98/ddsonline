@@ -7,7 +7,7 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import { useParams } from 'next/navigation';
-import { AlertTriangle, CalendarDays, CheckCircle2, ClipboardCheck, Clock3, GraduationCap, Image as ImageIcon, Loader2, Lock, Megaphone, PenTool, RefreshCw } from 'lucide-react';
+import { AlertTriangle, CalendarDays, CheckCircle2, ClipboardCheck, Clock3, GraduationCap, Image as ImageIcon, Loader2, Lock, Megaphone, PenTool, RefreshCw, X } from 'lucide-react';
 import DdsLogo from '@/components/DdsLogo';
 import { signedNoticeMeetings } from '@/lib/noticeSigned';
 
@@ -144,6 +144,38 @@ export default function WeeklyDdsPublicPage() {
   const themes = data?.week?.themes || [];
   const available = [...data?.reopenedElsewhere || [], ...themes].filter(t => t.state === 'OPEN' || t.state === 'REOPENED');
 
+  // Aviso na tela: comunicados e temas disponíveis que este celular ainda não assinou.
+  const pendingItems: PendingItem[] = [
+    ...notices.filter(n => !(n.meetingId && signed.has(n.meetingId))).map(n => ({ id: n.id, title: n.title, kind: String(n.kind) })),
+    ...available.filter(t => !(t.meetingId && signed.has(t.meetingId))).map(t => ({ id: t.id, title: t.topic || 'Tema do DDS', kind: 'TEMA', until: t.availableUntil }))
+  ];
+  const pendingKey = pendingItems.map(i => i.id).sort().join(',');
+  // Já assinou todos os comunicados, mas o DDS disponível ainda falta: lembrete próprio.
+  const afterNotices = notices.length > 0 && notices.every(n => n.meetingId && signed.has(n.meetingId)) && pendingItems.length > 0;
+  const [reminderOpen, setReminderOpen] = useState(false);
+  useEffect(() => {
+    if (!pendingKey) { setReminderOpen(false); return; }
+    // Mostra uma vez por visita; volta a aparecer se surgir comunicado ou tema novo,
+    // e mais uma vez quando os comunicados forem assinados e o DDS ainda faltar.
+    let seen = '';
+    let seenAfter = '';
+    try {
+      seen = sessionStorage.getItem(`dds-aviso-visto:${slug}`) || '';
+      seenAfter = sessionStorage.getItem(`dds-lembrete-dds:${slug}`) || '';
+    } catch { /* sem armazenamento */ }
+    const seenIds = new Set(seen.split(',').filter(Boolean));
+    if (pendingKey.split(',').some(id => !seenIds.has(id))) setReminderOpen(true);
+    else if (afterNotices && seenAfter !== pendingKey) setReminderOpen(true);
+  }, [pendingKey, slug, afterNotices]);
+  const closeReminder = (goTo?: string) => {
+    try {
+      sessionStorage.setItem(`dds-aviso-visto:${slug}`, pendingKey);
+      if (afterNotices) sessionStorage.setItem(`dds-lembrete-dds:${slug}`, pendingKey);
+    } catch { /* sem armazenamento */ }
+    setReminderOpen(false);
+    if (goTo) setTimeout(() => document.getElementById(`aviso-${goTo}`)?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 50);
+  };
+
   return (
     <main className="min-h-screen bg-slate-50">
       <header className="bg-slate-900 text-white">
@@ -152,6 +184,8 @@ export default function WeeklyDdsPublicPage() {
           {data && <span className="text-xs font-semibold text-slate-300 text-right truncate">{data.schedule.company || data.schedule.farm}</span>}
         </div>
       </header>
+
+      {reminderOpen && pendingItems.length > 0 && <PendingReminder items={pendingItems} now={now} afterNotices={afterNotices} onClose={closeReminder}/>}
 
       {pendingAlerts.length > 0 && (
         <button type="button" onClick={() => document.getElementById(`aviso-${pendingAlerts[0].id}`)?.scrollIntoView({ behavior: 'smooth', block: 'start' })}
@@ -207,6 +241,81 @@ export default function WeeklyDdsPublicPage() {
         )}
       </div>
     </main>
+  );
+}
+
+type PendingItem = { id: string; title: string; kind: string; until?: string | null };
+
+const PENDING_LABEL: Record<string, { label: string; chip: string; Icon: typeof Megaphone }> = {
+  URGENTE: { label: 'Urgente', chip: 'bg-red-600 text-white', Icon: AlertTriangle },
+  AVISO: { label: 'Comunicado', chip: 'bg-amber-100 text-amber-800', Icon: Megaphone },
+  TREINAMENTO: { label: 'Treinamento', chip: 'bg-blue-100 text-blue-800', Icon: GraduationCap },
+  TEMA: { label: 'Tema do DDS', chip: 'bg-emerald-100 text-emerald-800', Icon: ClipboardCheck }
+};
+
+/** Janela que aparece ao abrir o link quando há comunicados ou temas para ver e assinar. */
+function PendingReminder({ items, now, afterNotices, onClose }: { items: PendingItem[]; now: number; afterNotices?: boolean; onClose: (goTo?: string) => void }) {
+  const mainRef = useRef<HTMLButtonElement>(null);
+  const closeRef = useRef(onClose);
+  closeRef.current = onClose;
+  useEffect(() => {
+    mainRef.current?.focus();
+    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') closeRef.current(); };
+    window.addEventListener('keydown', onKey);
+    const overflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    return () => { window.removeEventListener('keydown', onKey); document.body.style.overflow = overflow; };
+  }, []);
+  const notices = items.filter(i => i.kind !== 'TEMA').length;
+  const themes = items.length - notices;
+  const urgent = items.some(i => i.kind === 'URGENTE');
+  const parts = [notices ? `${notices} ${notices === 1 ? 'comunicado' : 'comunicados'}` : '', themes ? `${themes} ${themes === 1 ? 'tema de DDS' : 'temas de DDS'}` : ''].filter(Boolean);
+  const verb = items.length === 1 ? 'disponível' : 'disponíveis';
+  return (
+    <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-slate-900/60 p-3" onClick={() => onClose()}>
+      <div role="dialog" aria-modal="true" aria-labelledby="aviso-pendentes-titulo" onClick={e => e.stopPropagation()}
+        className="w-full max-w-md overflow-hidden rounded-2xl bg-white shadow-2xl">
+        {urgent && <span aria-hidden className="block h-2 w-full bg-[repeating-linear-gradient(-45deg,#dc2626_0_10px,#facc15_10px_20px)]"/>}
+        <div className="p-5 space-y-4">
+          <div className="flex items-start gap-3">
+            <span className={`shrink-0 rounded-full p-2.5 ${urgent ? 'bg-red-100 text-red-600' : afterNotices ? 'bg-emerald-100 text-emerald-600' : 'bg-amber-100 text-amber-600'}`}>{afterNotices ? <ClipboardCheck size={22}/> : <Megaphone size={22}/>}</span>
+            <div className="flex-1">
+              <h2 id="aviso-pendentes-titulo" className="text-lg font-black text-slate-900 leading-tight">{afterNotices ? 'Comunicados assinados. Não esqueça do DDS!' : 'Atenção, colaborador!'}</h2>
+              <p className="text-sm font-semibold text-slate-600">{afterNotices ? `Ainda falta fazer ${themes === 1 ? 'o DDS disponível' : `os ${themes} DDS disponíveis`} e assinar a lista de presença.` : `Você tem ${parts.join(' e ')} ${verb} para ver e assinar.`}</p>
+            </div>
+            <button type="button" onClick={() => onClose()} aria-label="Fechar aviso" className="shrink-0 rounded-lg p-1 text-slate-400 hover:bg-slate-100 hover:text-slate-600"><X size={18}/></button>
+          </div>
+
+          <ul className="max-h-[40vh] overflow-y-auto space-y-2">
+            {items.map(i => {
+              const ui = PENDING_LABEL[i.kind] || PENDING_LABEL.AVISO;
+              return (
+                <li key={i.id}>
+                  <button type="button" onClick={() => onClose(i.id)} className="w-full flex items-center gap-2.5 rounded-xl border border-slate-200 px-3 py-2.5 text-left hover:bg-slate-50">
+                    <ui.Icon size={16} className={i.kind === 'URGENTE' ? 'text-red-600 shrink-0' : 'text-slate-500 shrink-0'}/>
+                    <span className="flex-1 min-w-0">
+                      <span className={`inline-block rounded-full px-2 py-0.5 text-[10px] font-black uppercase tracking-wide ${ui.chip}`}>{ui.label}</span>
+                      <span className="block truncate text-sm font-bold text-slate-800">{i.title}</span>
+                      {i.until && <span className="block text-[11px] font-semibold text-slate-500">Disponível por mais {remaining(i.until, now)}</span>}
+                    </span>
+                  </button>
+                </li>
+              );
+            })}
+          </ul>
+
+          <div className="rounded-xl bg-amber-50 border border-amber-200 px-3 py-2.5 text-sm text-amber-900">
+            <p className="font-extrabold">É importante para a sua segurança.</p>
+            <p>Veja todo o conteúdo de cada item e <strong>assine a lista de presença</strong>.</p>
+          </div>
+
+          <button ref={mainRef} type="button" onClick={() => onClose(items[0].id)}
+            className={`w-full rounded-xl py-3 text-sm font-extrabold text-white inline-flex items-center justify-center gap-2 ${urgent ? 'bg-red-600 hover:bg-red-700' : 'bg-emerald-600 hover:bg-emerald-700'}`}>
+            <PenTool size={16}/> {afterNotices ? 'Fazer o DDS agora' : 'Ver e assinar agora'}
+          </button>
+        </div>
+      </div>
+    </div>
   );
 }
 

@@ -10,7 +10,7 @@ import { useSearchParams, useRouter } from 'next/navigation';
 import Link from 'next/link';
 import SelfieCapture from '@/components/SelfieCapture';
 import SignaturePad from '@/components/SignaturePad';
-import { markNoticeMeetingSigned, parseNoticeAlert } from '@/lib/noticeSigned';
+import { markNoticeMeetingSigned, parseNoticeAlert, signedNoticeMeetings } from '@/lib/noticeSigned';
 import DdsLogo from '@/components/DdsLogo';
 import AttachmentManager from '@/components/AttachmentManager';
 import OfflineSyncBadge from '@/components/OfflineSyncBadge';
@@ -367,6 +367,31 @@ function PresencialContent() {
     if (hasAdmitted && meetingId) markNoticeMeetingSigned(meetingId);
   }, [hasAdmitted, meetingId]);
 
+  // Depois de assinar pelo link do DDS Semanal: o que ainda falta assinar neste celular
+  // (outros comunicados e o DDS disponível), para o colaborador não esquecer.
+  const [stillPending, setStillPending] = useState<{ notices: { id: string; title: string; href: string }[]; themes: { id: string; title: string; href: string }[] } | null>(null);
+  useEffect(() => {
+    if (!hasAdmitted || !weeklySlug || !meetingId) { setStillPending(null); return; }
+    let cancelled = false;
+    (async () => {
+      try {
+        const res = await fetch(`/api/dds-semanal/publico?slug=${encodeURIComponent(weeklySlug)}`, { cache: 'no-store' });
+        const data = await res.json();
+        if (cancelled || !res.ok || !data?.success) return;
+        const done = signedNoticeMeetings(); done.add(meetingId);
+        const link = (id: string, extra = '') => `/presencial?id=${encodeURIComponent(id)}&semana=${encodeURIComponent(weeklySlug)}${extra}`;
+        const notices = (data.notices || [])
+          .filter((n: any) => n.meetingId && !done.has(n.meetingId))
+          .map((n: any) => ({ id: n.id, title: n.title, href: link(n.meetingId, n.highlight ? `&alerta=${encodeURIComponent(n.kind)}` : '') }));
+        const themes = [...(data.reopenedElsewhere || []), ...(data.week?.themes || [])]
+          .filter((t: any) => (t.state === 'OPEN' || t.state === 'REOPENED') && t.meetingId && !done.has(t.meetingId))
+          .map((t: any) => ({ id: t.id, title: t.topic || 'Tema do DDS', href: link(t.meetingId, `${t.quizToken ? `&quiz=${encodeURIComponent(t.quizToken)}` : ''}${t.highlight ? '&alerta=URGENTE' : ''}`) }));
+        setStillPending(notices.length || themes.length ? { notices, themes } : null);
+      } catch { /* sem sinal: segue só com o botão de voltar aos temas */ }
+    })();
+    return () => { cancelled = true; };
+  }, [hasAdmitted, weeklySlug, meetingId]);
+
   // 1. CARREGANDO
   if (isLoadingMeeting) {
     return (
@@ -484,6 +509,28 @@ function PresencialContent() {
                 {surveyResult.recallCorrect ? 'Pesquisa enviada. Você lembrou do tema anterior!' : 'Pesquisa enviada.'}
               </p>
               <p className="text-xs text-slate-300">O tema do seu DDS anterior foi: <strong className="text-white">{surveyResult.previousTopic}</strong>.</p>
+            </div>
+          )}
+
+          {stillPending && (
+            <div role="status" className="rounded-2xl border-2 border-amber-400 bg-amber-400/10 p-4 text-left space-y-3 animate-[pulse_2.4s_ease-in-out_3]">
+              <div>
+                <p className="text-sm font-black text-amber-300">{stillPending.notices.length ? 'Ainda falta assinar' : 'Não esqueça do DDS de hoje!'}</p>
+                <p className="text-xs text-amber-100/90">
+                  {stillPending.notices.length
+                    ? `Há ${stillPending.notices.length === 1 ? 'mais 1 comunicado' : `mais ${stillPending.notices.length} comunicados`}${stillPending.themes.length ? ' e o DDS disponível' : ''} para ver e assinar.`
+                    : 'O comunicado foi assinado. Agora faça o DDS disponível e assine a lista de presença.'}
+                </p>
+              </div>
+              {[...stillPending.notices.map(n => ({ ...n, label: 'Comunicado' })), ...stillPending.themes.map(t => ({ ...t, label: 'DDS disponível' }))].slice(0, 4).map(item => (
+                <a key={item.id} href={item.href} className="flex items-center gap-3 rounded-xl bg-amber-400 px-3 py-3 text-slate-950 hover:bg-amber-300 min-h-[44px]">
+                  <span className="flex-1 min-w-0">
+                    <span className="block text-[10px] font-black uppercase tracking-wider">{item.label}</span>
+                    <span className="block truncate text-sm font-extrabold">{item.title}</span>
+                  </span>
+                  <span className="shrink-0 text-xs font-black">{item.label === 'Comunicado' ? 'Assinar' : 'Fazer agora'} →</span>
+                </a>
+              ))}
             </div>
           )}
 
