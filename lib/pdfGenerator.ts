@@ -701,7 +701,7 @@ export async function generateDdsPdf(meeting: MeetingData): Promise<void> {
   doc.setFontSize(7.5);
   doc.setFont('helvetica', 'bold');
   doc.setTextColor(textDark[0], textDark[1], textDark[2]);
-  const localText = meeting.farm || 'Não informado';
+  const localText = meeting.farm || '—';
   const splitLocal = doc.splitTextToSize(localText, metaColW - 6);
   doc.text(splitLocal[0] || localText, 14 + metaColW + 3, metaValY);
 
@@ -1187,7 +1187,7 @@ export async function generateDdsPdf(meeting: MeetingData): Promise<void> {
     doc.setFontSize(7.5);
     doc.setFont('helvetica', 'bold');
     doc.setTextColor(textDark[0], textDark[1], textDark[2]);
-    const vFarmStr = meeting.farm || 'Não informado';
+    const vFarmStr = meeting.farm || '—';
     doc.text(doc.splitTextToSize(vFarmStr, vColW - 6)[0] || vFarmStr, 14 + (vColW * 2) + 3, vValY);
 
     // Col 4: Instrutor
@@ -1705,7 +1705,7 @@ export function generateConsolidatedDdsPdf(report: ConsolidatedReportData) {
     new Date(m.createdAt || Date.now()).toLocaleDateString('pt-BR'),
     new Date(m.createdAt || Date.now()).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
     m.topic + (m.classification && m.classification !== 'DDS' ? ` (${m.classification})` : ''),
-    m.farm,
+    m.farm || '—',
     m.type === 'PRESENTIAL' ? '👥 Presencial' : '🎙️ Remoto',
     `${m.attendees?.length || 0} pessoas`,
     'CONCLUÍDO'
