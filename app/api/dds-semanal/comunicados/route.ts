@@ -266,7 +266,10 @@ export async function PATCH(req: Request) {
       const fileData = typeof att.fileData === 'string' ? att.fileData : '';
       const check = validateAttachment({ ...att, fileData });
       if (!check.valid) return json(check.error || 'Arquivo inválido.', 400);
-      const created = await prisma.ddsNoticeAttachment.create({
+      // Comunicado já aberto: a imagem vai também para o DDS que os colaboradores estão vendo
+      // (antes ficava só no comunicado e não aparecia na tela de assinatura).
+      const created = await prisma.$transaction(async tx => {
+        const row = await tx.ddsNoticeAttachment.create({
         data: {
           noticeId: notice.id,
           fileName: String(att.fileName || 'imagem').slice(0, 100),
@@ -279,7 +282,11 @@ export async function PATCH(req: Request) {
           order: notice._count.attachments
         },
         select: { id: true }
-      });
+        });
+        const fresh = await tx.ddsNotice.findUnique({ where: { id: notice.id }, select: { meetingId: true } });
+        if (fresh?.meetingId) await copyNoticeAttachmentsToMeeting(tx, notice.id, fresh.meetingId);
+        return row;
+      }, { timeout: 20000 });
       return NextResponse.json({ success: true, attachment: created });
     }
 

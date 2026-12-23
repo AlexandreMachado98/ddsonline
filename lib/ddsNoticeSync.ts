@@ -73,12 +73,31 @@ async function syncOne(notice: any, now: Date) {
     if (notice.meeting.status === 'LIVE' && !sameTime(notice.meeting.inviteExpiresAt, notice.closesAt)) {
       await prisma.meeting.update({ where: { id: notice.meeting.id }, data: { inviteExpiresAt: notice.closesAt } });
     }
+    if (notice.meeting.status === 'LIVE') await repairMissingAttachments(notice.id, notice.meeting.id);
     return;
   }
 
   if (state === 'CLOSED' && notice.meeting) {
     await finalizeMeeting(notice.meeting.id, notice.closesAt);
   }
+}
+
+/**
+ * Comunicado aberto cujo DDS ficou sem as imagens (versões antigas só copiavam as imagens
+ * na abertura, não as enviadas depois): copia de novo. Só para DDS ao vivo; a ata já
+ * encerrada não é alterada.
+ */
+async function repairMissingAttachments(noticeId: string, meetingId: string) {
+  const [inNotice, inMeeting] = await Promise.all([
+    prisma.ddsNoticeAttachment.count({ where: { noticeId } }),
+    prisma.meetingAttachment.count({ where: { meetingId } })
+  ]);
+  if (inNotice === inMeeting) return;
+  await prisma.$transaction(async tx => {
+    await tx.$queryRawUnsafe('SELECT 1 AS locked FROM pg_advisory_xact_lock(hashtext($1))', meetingId);
+    const meeting = await tx.meeting.findUnique({ where: { id: meetingId }, select: { status: true } });
+    if (meeting?.status === 'LIVE') await copyNoticeAttachmentsToMeeting(tx, noticeId, meetingId);
+  }, { timeout: 20000 });
 }
 
 /** Copia as imagens/PDFs do comunicado para o DDS dele, substituindo as que houver. */
