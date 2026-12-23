@@ -7,7 +7,7 @@ import {
   Brain,
   LayoutDashboard, FileText, PlusCircle, Award, 
   Trophy, BookOpen, BarChart3, User, LogOut, 
-  ChevronRight, Shield, X, CheckSquare, CalendarDays, Contact, PartyPopper
+  ChevronRight, Shield, X, CheckSquare, CalendarDays, Megaphone, Contact, PartyPopper
 } from 'lucide-react';
 import DdsLogo from '@/components/DdsLogo';
 import { useAuth } from '@/context/AuthContext';
@@ -41,7 +41,7 @@ export default function Sidebar({ isOpen, onClose, onOpenProfile }: SidebarProps
 
   const navGroups = [
     {
-      label: 'PRINCIPAL',
+      label: 'SALAS DE DDS',
       items: [
         {
           label: 'Painel Geral',
@@ -56,16 +56,27 @@ export default function Sidebar({ isOpen, onClose, onOpenProfile }: SidebarProps
           active: isNovoDds
         },
         {
-          label: 'DDS Semanal',
+          label: 'Histórico & Atas',
+          href: '/admin?view=history',
+          icon: FileText,
+          active: isHistorico
+        }
+      ]
+    },
+    {
+      label: 'DDS SEMANAL',
+      items: [
+        {
+          label: 'Cronograma Semanal',
           href: '/admin/dds-semanal',
           icon: CalendarDays,
           active: pathname === '/admin/dds-semanal'
         },
         {
-          label: 'Histórico & Atas',
-          href: '/admin?view=history',
-          icon: FileText,
-          active: isHistorico
+          label: 'Comunicados',
+          href: '/admin/comunicados',
+          icon: Megaphone,
+          active: pathname === '/admin/comunicados'
         }
       ]
     },
@@ -97,6 +108,12 @@ export default function Sidebar({ isOpen, onClose, onOpenProfile }: SidebarProps
           href: '/admin/questionarios?tab=TEMPLATES',
           icon: BookOpen,
           active: pathname === '/admin/questionarios' && currentTab === 'TEMPLATES'
+        },
+        {
+          label: 'Pesquisa de Fixação',
+          href: '/admin/pesquisa-fixacao',
+          icon: Brain,
+          active: pathname === '/admin/pesquisa-fixacao'
         }
       ]
     },
@@ -115,12 +132,6 @@ export default function Sidebar({ isOpen, onClose, onOpenProfile }: SidebarProps
           href: '/admin/colaboradores',
           icon: Contact,
           active: pathname === '/admin/colaboradores'
-        },
-        {
-          label: 'Pesquisa de Fixação',
-          href: '/admin/pesquisa-fixacao',
-          icon: Brain,
-          active: pathname === '/admin/pesquisa-fixacao'
         },
         {
           label: 'BI & Analytics SST',

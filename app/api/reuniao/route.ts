@@ -1,5 +1,6 @@
 // app/api/reuniao/route.ts
 import { NextResponse } from 'next/server';
+import { MAX_LIVE_ROOMS, manualRoomsOnly } from '@/lib/liveRooms';
 import prisma from '@/lib/prisma';
 import { getAuthenticatedUser, logSecurityEvent } from '@/lib/auth';
 import { ensureDdsScheduleTables } from '@/lib/ddsScheduleTables';
@@ -256,7 +257,7 @@ export async function GET(req: Request) {
     await purgeExpiredSelfiesThrottled();
 
     // DDS Semanal (link fixo): mantém os DDS dos temas em dia para o Histórico.
-    // Os DDS de temas semanais não entram no painel ao vivo; são acompanhados na tela própria.
+    // Os DDS de temas semanais e de comunicados não entram no painel ao vivo; são acompanhados nas telas próprias.
     const weeklyTablesReady = await ensureDdsScheduleTables();
     if (weeklyTablesReady) {
       try {
@@ -269,7 +270,7 @@ export async function GET(req: Request) {
     // Definição da query do DDS Ativo com selfies e assinaturas preservadas
     const activeWhere: any = {
       status: 'LIVE',
-      ...(weeklyTablesReady ? { weeklyTheme: { is: null } } : {}),
+      ...manualRoomsOnly(weeklyTablesReady),
       ...(sessionUser.role === 'SUPER_ADMIN'
         ? {}
         : sessionUser.role === 'COMPANY_ADMIN' && sessionUser.companyId
@@ -474,15 +475,15 @@ export async function POST(req: Request) {
     }
 
     const weeklyTablesReady = await ensureDdsScheduleTables();
-    // Serializa criações por organizador: duas abas não podem ultrapassar três salas.
+    // Serializa criações por organizador: duas abas não podem ultrapassar o limite de salas.
     // Nenhuma sala existente é encerrada automaticamente.
     const newMeeting = await prisma.$transaction(async tx => {
       await tx.$queryRaw`SELECT pg_advisory_xact_lock(hashtext(${sessionUser.id}))::text AS locked`;
       const activeCount = await tx.meeting.count({
-        // DDS de temas do DDS Semanal não contam no limite de salas ao vivo.
-        where: { organizerId: sessionUser.id, status: 'LIVE', ...(weeklyTablesReady ? { weeklyTheme: { is: null } } : {}) }
+        // DDS de temas e comunicados do DDS Semanal não contam no limite de salas ao vivo.
+        where: { organizerId: sessionUser.id, status: 'LIVE', ...manualRoomsOnly(weeklyTablesReady) }
       });
-      if (activeCount >= 3) return null;
+      if (activeCount >= MAX_LIVE_ROOMS) return null;
       return tx.meeting.create({
       data: {
         topic: String(topic || 'DDS de Segurança').slice(0, 200).trim(),
@@ -511,7 +512,7 @@ export async function POST(req: Request) {
     if (!newMeeting) {
       return NextResponse.json({
         success: false,
-        error: 'Limite de 3 salas simultâneas atingido. Encerre uma sala ativa para abrir outra.'
+        error: `Limite de ${MAX_LIVE_ROOMS} salas simultâneas atingido. Encerre uma sala ativa para abrir outra.`
       }, { status: 409 });
     }
 
