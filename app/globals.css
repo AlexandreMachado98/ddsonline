@@ -201,3 +201,20 @@ p, span, h1, h2, h3, h4, h5, h6, a, button, label, strong, em, b, i, div, td, th
   .notice-alert-urgent::before, .notice-frame-urgent::after { opacity: 0; }
   .notice-alert-urgent::after, .notice-alert-aviso::after, .notice-alert-treino::after { opacity: 1; }
 }
+
+/* Linha do tema destacado no cronograma do organizador: aura vermelha pulsando.
+   Só a opacidade da camada é animada (leve para rolar). */
+.theme-row-alert { position: relative; }
+.theme-row-alert::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: 3;
+  pointer-events: none;
+  box-shadow: inset 0 0 0 2px rgba(220, 38, 38, 0.9), inset 0 0 12px rgba(220, 38, 38, 0.3);
+  will-change: opacity;
+  animation: notice-fade 1.6s ease-in-out infinite;
+}
+@media (prefers-reduced-motion: reduce) {
+  .theme-row-alert::after { animation: none; opacity: 0.8; }
+}

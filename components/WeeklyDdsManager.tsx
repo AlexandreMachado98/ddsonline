@@ -365,6 +365,11 @@ function ScheduleCard({ schedule, reload, onError, flash }: { schedule: Schedule
   );
 }
 
+// Botões da coluna Ações: mesma altura; ícones quadrados em posições fixas (vazias quando não se aplicam).
+const actionBtn = 'h-8 rounded-lg border text-xs font-bold inline-flex items-center justify-center disabled:opacity-60';
+const iconBtn = `${actionBtn} w-8 shrink-0`;
+const iconSlot = 'h-8 w-8 shrink-0';
+
 function WeekTable({ week, busy, run, onEdit, onNext, onDelete, onError, reload }: {
   week: Week; busy: boolean; run: (fn: () => Promise<unknown>, ok?: string) => Promise<boolean>;
   onEdit: () => void; onNext: () => void; onDelete: () => void; onError: (m: string) => void; reload: () => Promise<void>;
@@ -402,12 +407,12 @@ function WeekTable({ week, busy, run, onEdit, onNext, onDelete, onError, reload 
       <div className="overflow-x-auto rounded-xl border border-slate-200">
         <table className="w-full text-left text-sm">
           <thead><tr className="text-[10px] uppercase tracking-wider text-slate-500 border-b border-slate-200 bg-slate-50">
-            <th className="py-2 px-3">Dia</th><th className="py-2 px-3">Tema</th><th className="py-2 px-3">Disponível</th><th className="py-2 px-3">Situação</th><th className="py-2 px-3 text-right">Assinaturas</th><th className="py-2 px-3"></th>
+            <th className="py-2 px-3">Dia</th><th className="py-2 px-3">Tema</th><th className="py-2 px-3">Disponível</th><th className="py-2 px-3">Situação</th><th className="py-2 px-3 text-right">Assinaturas</th><th className="py-2 px-3 text-right sticky right-0 bg-slate-50">Ações</th>
           </tr></thead>
           <tbody>{week.themes.map(t => {
             const until = t.state === 'REOPENED' && t.reopenUntil ? t.reopenUntil : t.closesAt;
             return <React.Fragment key={t.id}>
-              <tr className={`border-b border-slate-100 last:border-0 ${t.state === 'OPEN' ? 'bg-emerald-50/60' : t.state === 'REOPENED' ? 'bg-blue-50/60' : ''}`}>
+              <tr className={`border-b border-slate-100 last:border-0 ${t.highlight && t.state !== 'CLOSED' ? 'theme-row-alert' : ''} ${t.state === 'OPEN' ? 'bg-emerald-50/60' : t.state === 'REOPENED' ? 'bg-blue-50/60' : ''}`}>
                 <td className="py-2.5 px-3 font-extrabold text-slate-800 whitespace-nowrap">{WEEKDAYS[new Date(t.opensAt).getDay()]}</td>
                 <td className="py-2.5 px-3 font-semibold text-slate-800 min-w-[200px]">
                   {t.topic}
@@ -415,21 +420,42 @@ function WeekTable({ week, busy, run, onEdit, onNext, onDelete, onError, reload 
                   {t.attachmentCount > 0 && <span className="mt-0.5 flex items-center gap-1 text-[11px] font-semibold text-slate-500"><ImageIcon size={12} className="text-emerald-600 shrink-0"/>{t.attachmentCount === 1 ? '1 imagem' : `${t.attachmentCount} imagens`}</span>}
                 </td>
                 <td className="py-2.5 px-3 text-xs text-slate-500 whitespace-nowrap tabular-nums">{fmtShort(t.opensAt)}<br/>→ {fmtShort(until)} <span className="text-slate-400">({t.durationHours} h)</span></td>
-                <td className="py-2.5 px-3"><StatePill state={t.state}/></td>
-                <td className="py-2.5 px-3 text-right font-black tabular-nums text-slate-800">{t.state === 'LOCKED' ? '—' : t.signatures}</td>
-                <td className="py-2.5 px-3"><div className="flex flex-wrap justify-end gap-1.5 min-w-[150px]">
-                  {t.state !== 'LOCKED' && <button type="button" onClick={() => setSignaturesId(signaturesId === t.id ? null : t.id)} className={`rounded-lg border px-2.5 py-1.5 text-xs font-bold inline-flex items-center gap-1 ${signaturesId === t.id ? 'border-emerald-300 bg-emerald-50 text-emerald-800' : 'border-slate-200 text-slate-700'}`}><Users size={12}/> Assinaturas</button>}
-                  {t.meetingId && t.signatures > 0 && <button type="button" disabled={pdfBusyId === t.id} onClick={() => downloadPdf(t)} title={t.state === 'OPEN' || t.state === 'REOPENED' ? 'Baixar lista parcial (tema ainda aberto)' : 'Baixar ata / lista de presença'} aria-label="Baixar lista de presença em PDF" className="rounded-lg border border-slate-200 px-2 py-1.5 text-xs font-bold text-slate-700 inline-flex items-center gap-1 disabled:opacity-60">{pdfBusyId === t.id ? <Loader2 size={13} className="animate-spin"/> : <FileDown size={13}/>}</button>}
-                  <button type="button" onClick={() => setImagesId(imagesId === t.id ? null : t.id)} title="Imagens do tema" aria-label="Imagens do tema" className={`rounded-lg border px-2 py-1.5 text-xs font-bold inline-flex items-center gap-1 ${imagesId === t.id ? 'border-emerald-300 bg-emerald-50 text-emerald-800' : 'border-slate-200 text-slate-700'}`}><ImageIcon size={13}/>{t.attachmentCount > 0 ? t.attachmentCount : ''}</button>
-                  {t.state !== 'CLOSED' && <button type="button" disabled={busy} onClick={() => run(() => callApi('PATCH', { action: 'set_theme_highlight', themeId: t.id, highlight: !t.highlight }), t.highlight ? 'Destaque desligado.' : 'Tema destacado: as bordas piscam no link até o colaborador assinar.')}
-                    title={t.highlight ? 'Desligar o alerta piscante' : 'Destacar com bordas zebradas piscando no link, como comunicado urgente'}
-                    className={`rounded-lg border px-2.5 py-1.5 text-xs font-bold inline-flex items-center gap-1 ${t.highlight ? 'border-red-300 bg-red-50 text-red-700' : 'border-slate-200 text-slate-700'}`}>
-                    <AlertTriangle size={12}/> {t.highlight ? 'Destacado' : 'Destacar'}
-                  </button>}
-                  {t.state === 'LOCKED' && week.themes.some(o => o.id !== t.id && o.state === 'LOCKED') && <button type="button" onClick={() => setSwapId(swapId === t.id ? null : t.id)} title="Trocar este tema de dia com outro tema que ainda não abriu" className={`rounded-lg border px-2.5 py-1.5 text-xs font-bold inline-flex items-center gap-1 ${swapId === t.id ? 'border-violet-300 bg-violet-50 text-violet-800' : 'border-slate-200 text-slate-700'}`}><ArrowLeftRight size={12}/> Trocar dia</button>}
-                  {t.state === 'CLOSED' && <button type="button" onClick={() => { setReopenId(reopenId === t.id ? null : t.id); setReopenHours(24); }} className="rounded-lg border border-amber-200 bg-amber-50 px-2.5 py-1.5 text-xs font-extrabold text-amber-800 inline-flex items-center gap-1"><RotateCcw size={12}/> Reabrir</button>}
-                  {t.state === 'REOPENED' && <button type="button" disabled={busy} onClick={() => run(() => callApi('PATCH', { action: 'close_theme', themeId: t.id }), 'Reabertura encerrada. A ata foi atualizada.')} className="rounded-lg border border-slate-200 px-2.5 py-1.5 text-xs font-bold text-slate-700">Encerrar</button>}
-                </div></td>
+                <td className="py-2.5 px-3">
+                  <div className="flex flex-col items-start gap-1.5">
+                    <StatePill state={t.state}/>
+                    {t.state === 'CLOSED' && <button type="button" onClick={() => { setReopenId(reopenId === t.id ? null : t.id); setReopenHours(24); }} className="h-7 rounded-lg border border-amber-200 bg-amber-50 px-2 text-[11px] font-extrabold text-amber-800 hover:bg-amber-100 inline-flex items-center gap-1"><RotateCcw size={12}/> Reabrir</button>}
+                    {t.state === 'REOPENED' && <button type="button" disabled={busy} onClick={() => run(() => callApi('PATCH', { action: 'close_theme', themeId: t.id }), 'Reabertura encerrada. A ata foi atualizada.')} className="h-7 rounded-lg border border-slate-200 bg-white px-2 text-[11px] font-bold text-slate-700 hover:bg-slate-50">Encerrar reabertura</button>}
+                  </div>
+                </td>
+                <td className="py-2.5 px-3 text-right">
+                  {t.state === 'LOCKED' ? <span className="font-black text-slate-400">—</span> : (
+                    <button type="button" onClick={() => setSignaturesId(signaturesId === t.id ? null : t.id)} title="Ver quem assinou" aria-label={`Ver as ${t.signatures} assinatura(s)`}
+                      className={`${actionBtn} px-2.5 gap-1.5 tabular-nums ${signaturesId === t.id ? 'border-emerald-300 bg-emerald-50 text-emerald-800' : 'border-slate-200 text-slate-800 hover:bg-slate-50'}`}>
+                      <Users size={13} className="text-slate-500"/><span className="font-black text-sm">{t.signatures}</span>
+                    </button>
+                  )}
+                </td>
+                <td className={`py-2.5 px-3 sticky right-0 shadow-[-8px_0_8px_-8px_rgba(15,23,42,0.15)] ${t.state === 'OPEN' ? 'bg-emerald-50' : t.state === 'REOPENED' ? 'bg-blue-50' : 'bg-white'}`}>
+                  {/* Ações sempre na mesma ordem e numa linha só: os botões de texto (que dependem da
+                      situação) à esquerda e os ícones em posições fixas à direita, alinhados entre as linhas. */}
+                  <div className="flex items-center justify-end gap-1.5 whitespace-nowrap">
+                    {t.meetingId && t.signatures > 0
+                      ? <button type="button" disabled={pdfBusyId === t.id} onClick={() => downloadPdf(t)} title={t.state === 'OPEN' || t.state === 'REOPENED' ? 'Baixar lista parcial em PDF (tema ainda aberto)' : 'Baixar ata / lista de presença em PDF'} aria-label="Baixar lista de presença em PDF" className={`${iconBtn} border-slate-200 text-slate-700 hover:bg-slate-50`}>{pdfBusyId === t.id ? <Loader2 size={14} className="animate-spin"/> : <FileDown size={14}/>}</button>
+                      : <span className={iconSlot} aria-hidden/>}
+                    <button type="button" onClick={() => setImagesId(imagesId === t.id ? null : t.id)} title={t.attachmentCount ? `Imagens do tema (${t.attachmentCount})` : 'Adicionar imagens ao tema'} aria-label="Imagens do tema" className={`${iconBtn} relative ${imagesId === t.id ? 'border-emerald-300 bg-emerald-50 text-emerald-800' : 'border-slate-200 text-slate-700 hover:bg-slate-50'}`}>
+                      <ImageIcon size={14}/>
+                      {t.attachmentCount > 0 && <span className="absolute -top-1.5 -right-1.5 min-w-[16px] h-4 rounded-full bg-emerald-600 px-1 text-[10px] font-black leading-4 text-white">{t.attachmentCount}</span>}
+                    </button>
+                    {t.state !== 'CLOSED'
+                      ? <button type="button" disabled={busy} aria-pressed={t.highlight} onClick={() => run(() => callApi('PATCH', { action: 'set_theme_highlight', themeId: t.id, highlight: !t.highlight }), t.highlight ? 'Destaque desligado.' : 'Tema destacado: as bordas piscam no link até o colaborador assinar.')}
+                          title={t.highlight ? 'Destacado: clique para desligar o alerta piscante' : 'Destacar com bordas zebradas piscando no link'} aria-label={t.highlight ? 'Desligar destaque' : 'Destacar tema'}
+                          className={`${iconBtn} ${t.highlight ? 'border-red-600 bg-red-600 text-white hover:bg-red-700 animate-pulse' : 'border-slate-200 text-slate-500 hover:bg-red-50 hover:text-red-600'}`}><AlertTriangle size={14}/></button>
+                      : <span className={iconSlot} aria-hidden/>}
+                    {t.state === 'LOCKED' && week.themes.some(o => o.id !== t.id && o.state === 'LOCKED')
+                      ? <button type="button" onClick={() => setSwapId(swapId === t.id ? null : t.id)} title="Trocar de dia com outro tema que ainda não abriu" aria-label="Trocar dia" className={`${iconBtn} ${swapId === t.id ? 'border-violet-300 bg-violet-50 text-violet-800' : 'border-slate-200 text-slate-500 hover:bg-violet-50 hover:text-violet-700'}`}><ArrowLeftRight size={14}/></button>
+                      : <span className={iconSlot} aria-hidden/>}
+                  </div>
+                </td>
               </tr>
               {swapId === t.id && <tr className="bg-violet-50 border-b border-violet-100"><td colSpan={6} className="px-3 py-3 space-y-2">
                 <p className="text-sm text-slate-700"><b>Trocar &quot;{t.topic}&quot; ({WEEKDAYS[new Date(t.opensAt).getDay()]}) de dia</b><br/>
@@ -469,6 +495,14 @@ function WeekTable({ week, busy, run, onEdit, onNext, onDelete, onError, reload 
         </table>
       </div>
       {showSummary && <WeekSummary weekId={week.id}/>}
+      <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-[11px] text-slate-500">
+        <span className="font-bold text-slate-600">Ícones:</span>
+        <span className="inline-flex items-center gap-1"><Users size={12}/> número de assinaturas: clique para ver a lista</span>
+        <span className="inline-flex items-center gap-1"><FileDown size={12}/> lista em PDF</span>
+        <span className="inline-flex items-center gap-1"><ImageIcon size={12}/> imagens do tema</span>
+        <span className="inline-flex items-center gap-1"><AlertTriangle size={12}/> destacar no link (pulsando em vermelho = ligado)</span>
+        <span className="inline-flex items-center gap-1"><ArrowLeftRight size={12}/> trocar dia (temas que ainda não abriram)</span>
+      </div>
       <p className="text-[11px] text-slate-500">Temas encerrados geram a ata automaticamente e aparecem em Histórico &amp; Atas, como qualquer DDS.</p>
     </div>
   );
