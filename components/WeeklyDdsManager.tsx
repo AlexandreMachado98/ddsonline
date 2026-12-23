@@ -418,7 +418,6 @@ function WeekTable({ week, busy, run, onEdit, onNext, onDelete, onError, reload 
                   {t.topic}
                   {t.quizTitle && <span className="mt-0.5 flex items-center gap-1 text-[11px] font-semibold text-slate-500"><ClipboardCheck size={12} className="text-emerald-600 shrink-0"/>{t.quizTitle}{t.state !== 'LOCKED' && t.quizToken ? ` · ${t.quizResponses} resposta(s)` : ''}</span>}
                   {t.attachmentCount > 0 && <span className="mt-0.5 flex items-center gap-1 text-[11px] font-semibold text-slate-500"><ImageIcon size={12} className="text-emerald-600 shrink-0"/>{t.attachmentCount === 1 ? '1 imagem' : `${t.attachmentCount} imagens`}</span>}
-                  {t.highlight && t.state !== 'CLOSED' && <span className="mt-1 flex w-fit items-center gap-1 rounded-full bg-red-50 border border-red-200 px-2 py-0.5 text-[10px] font-black uppercase text-red-700"><AlertTriangle size={11}/> Em destaque no link</span>}
                 </td>
                 <td className="py-2.5 px-3 text-xs text-slate-500 whitespace-nowrap tabular-nums">{fmtShort(t.opensAt)}<br/>→ {fmtShort(until)} <span className="text-slate-400">({t.durationHours} h)</span></td>
                 <td className="py-2.5 px-3">
@@ -450,7 +449,7 @@ function WeekTable({ week, busy, run, onEdit, onNext, onDelete, onError, reload 
                     {t.state !== 'CLOSED'
                       ? <button type="button" disabled={busy} aria-pressed={t.highlight} onClick={() => run(() => callApi('PATCH', { action: 'set_theme_highlight', themeId: t.id, highlight: !t.highlight }), t.highlight ? 'Destaque desligado.' : 'Tema destacado: as bordas piscam no link até o colaborador assinar.')}
                           title={t.highlight ? 'Destacado: clique para desligar o alerta piscante' : 'Destacar com bordas zebradas piscando no link'} aria-label={t.highlight ? 'Desligar destaque' : 'Destacar tema'}
-                          className={`${iconBtn} ${t.highlight ? 'border-red-600 bg-red-600 text-white hover:bg-red-700' : 'border-slate-200 text-slate-500 hover:bg-red-50 hover:text-red-600'}`}><AlertTriangle size={14}/></button>
+                          className={`${iconBtn} ${t.highlight ? 'border-red-600 bg-red-600 text-white hover:bg-red-700 animate-pulse' : 'border-slate-200 text-slate-500 hover:bg-red-50 hover:text-red-600'}`}><AlertTriangle size={14}/></button>
                       : <span className={iconSlot} aria-hidden/>}
                     {t.state === 'LOCKED' && week.themes.some(o => o.id !== t.id && o.state === 'LOCKED')
                       ? <button type="button" onClick={() => setSwapId(swapId === t.id ? null : t.id)} title="Trocar de dia com outro tema que ainda não abriu" aria-label="Trocar dia" className={`${iconBtn} ${swapId === t.id ? 'border-violet-300 bg-violet-50 text-violet-800' : 'border-slate-200 text-slate-500 hover:bg-violet-50 hover:text-violet-700'}`}><ArrowLeftRight size={14}/></button>
@@ -501,7 +500,7 @@ function WeekTable({ week, busy, run, onEdit, onNext, onDelete, onError, reload 
         <span className="inline-flex items-center gap-1"><Users size={12}/> número de assinaturas: clique para ver a lista</span>
         <span className="inline-flex items-center gap-1"><FileDown size={12}/> lista em PDF</span>
         <span className="inline-flex items-center gap-1"><ImageIcon size={12}/> imagens do tema</span>
-        <span className="inline-flex items-center gap-1"><AlertTriangle size={12}/> destacar no link (vermelho = ligado)</span>
+        <span className="inline-flex items-center gap-1"><AlertTriangle size={12}/> destacar no link (pulsando em vermelho = ligado)</span>
         <span className="inline-flex items-center gap-1"><ArrowLeftRight size={12}/> trocar dia (temas que ainda não abriram)</span>
       </div>
       <p className="text-[11px] text-slate-500">Temas encerrados geram a ata automaticamente e aparecem em Histórico &amp; Atas, como qualquer DDS.</p>
