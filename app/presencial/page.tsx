@@ -10,6 +10,7 @@ import { useSearchParams, useRouter } from 'next/navigation';
 import Link from 'next/link';
 import SelfieCapture from '@/components/SelfieCapture';
 import SignaturePad from '@/components/SignaturePad';
+import { markNoticeMeetingSigned, parseNoticeAlert } from '@/lib/noticeSigned';
 import DdsLogo from '@/components/DdsLogo';
 import AttachmentManager from '@/components/AttachmentManager';
 import OfflineSyncBadge from '@/components/OfflineSyncBadge';
@@ -30,6 +31,8 @@ function PresencialContent() {
   // Vindo do link fixo do DDS Semanal: questionário do tema e volta para a lista de temas.
   const weeklyQuizToken = /^[0-9a-f-]{36}$/i.test(searchParams.get('quiz') || '') ? searchParams.get('quiz') : null;
   const weeklySlug = /^[a-z0-9-]{3,60}$/.test(searchParams.get('semana') || '') ? searchParams.get('semana') : null;
+  // Comunicado com alerta piscante (vindo do link do DDS Semanal): moldura na cor do tipo até assinar.
+  const noticeAlert = parseNoticeAlert(searchParams.get('alerta'));
 
   // Estados do DDS
   const [meeting, setMeeting] = useState<any>(null);
@@ -359,6 +362,11 @@ function PresencialContent() {
     try { sessionStorage.removeItem('dds_participant_draft'); } catch {}
   };
 
+  // Assinou (online ou na fila offline): o link do DDS Semanal para de piscar este comunicado neste celular.
+  useEffect(() => {
+    if (hasAdmitted && meetingId) markNoticeMeetingSigned(meetingId);
+  }, [hasAdmitted, meetingId]);
+
   // 1. CARREGANDO
   if (isLoadingMeeting) {
     return (
@@ -526,6 +534,10 @@ function PresencialContent() {
   return (
     <main className="min-h-screen bg-slate-950 text-white flex flex-col items-center py-6 px-3 sm:px-6 font-sans relative overflow-x-hidden max-w-full">
       
+      {noticeAlert && !hasAdmitted && (
+        <div aria-hidden className={`notice-frame ${noticeAlert === 'URGENTE' ? 'notice-frame-urgent' : noticeAlert === 'TREINAMENTO' ? 'notice-frame-treino' : 'notice-frame-aviso'}`}/>
+      )}
+
       {/* Luz de fundo */}
       <div className="absolute top-10 left-1/2 -translate-x-1/2 w-96 h-96 bg-emerald-600/15 blur-[130px] rounded-full pointer-events-none"></div>
 

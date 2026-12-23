@@ -56,7 +56,9 @@ const COLUMN_STATEMENTS: string[] = [
   "CREATE INDEX IF NOT EXISTS \"DdsFeedback_registration_idx\" ON \"DdsFeedback\"(\"registration\")",
   "DO $$ BEGIN\n  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'DdsFeedback_attendanceId_fkey') THEN\n    ALTER TABLE \"DdsFeedback\" ADD CONSTRAINT \"DdsFeedback_attendanceId_fkey\" FOREIGN KEY (\"attendanceId\") REFERENCES \"Attendance\"(\"id\") ON DELETE CASCADE ON UPDATE CASCADE;\n  END IF;\nEND $$",
   "DO $$ BEGIN\n  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'DdsFeedback_meetingId_fkey') THEN\n    ALTER TABLE \"DdsFeedback\" ADD CONSTRAINT \"DdsFeedback_meetingId_fkey\" FOREIGN KEY (\"meetingId\") REFERENCES \"Meeting\"(\"id\") ON DELETE CASCADE ON UPDATE CASCADE;\n  END IF;\nEND $$",
-  "DO $$ BEGIN\n  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'DdsFeedback_previousMeetingId_fkey') THEN\n    ALTER TABLE \"DdsFeedback\" ADD CONSTRAINT \"DdsFeedback_previousMeetingId_fkey\" FOREIGN KEY (\"previousMeetingId\") REFERENCES \"Meeting\"(\"id\") ON DELETE SET NULL ON UPDATE CASCADE;\n  END IF;\nEND $$"
+  "DO $$ BEGIN\n  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'DdsFeedback_previousMeetingId_fkey') THEN\n    ALTER TABLE \"DdsFeedback\" ADD CONSTRAINT \"DdsFeedback_previousMeetingId_fkey\" FOREIGN KEY (\"previousMeetingId\") REFERENCES \"Meeting\"(\"id\") ON DELETE SET NULL ON UPDATE CASCADE;\n  END IF;\nEND $$",
+  // 20261223000000_dds_notice_highlight (alerta piscante)
+  'ALTER TABLE "DdsNotice" ADD COLUMN IF NOT EXISTS "highlight" BOOLEAN'
 ];
 
 async function apply(): Promise<boolean> {

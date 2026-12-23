@@ -22,11 +22,13 @@ type Notice = {
   id: string; kind: NoticeKind; title: string; message: string; opensAt: string; closesAt: string;
   state: NoticeState; meetingId: string | null; organizerName: string | null;
   schedules: { id: string; name: string; farm: string }[]; signatures: number; attachmentCount: number;
+  highlight: boolean;
 };
 type Draft = {
   id?: string; state?: NoticeState; kind: NoticeKind; title: string; message: string;
   openDate: string; openTime: string; closeDate: string; closeTime: string; scheduleIds: string[];
   attachments: DdsAttachment[];
+  highlight: boolean | null; // null = padrão do tipo (ligado só no Urgente)
 };
 
 const KIND_UI: Record<NoticeKind, { cls: string; Icon: typeof Megaphone; hint: string }> = {
@@ -58,7 +60,7 @@ function emptyDraft(scheduleIds: string[]): Draft {
   return {
     kind: 'AVISO', title: '', message: '',
     openDate: toDateInput(start), openTime: toTimeInput(start), closeDate: toDateInput(end), closeTime: toTimeInput(end),
-    scheduleIds, attachments: []
+    scheduleIds, attachments: [], highlight: null
   };
 }
 
@@ -122,7 +124,7 @@ export default function DdsNoticesManager() {
     setDraft({
       id: n.id, state: n.state, kind: n.kind, title: n.title, message: n.message,
       openDate: toDateInput(o), openTime: toTimeInput(o), closeDate: toDateInput(c), closeTime: toTimeInput(c),
-      scheduleIds: n.schedules.map(s => s.id), attachments: []
+      scheduleIds: n.schedules.map(s => s.id), attachments: [], highlight: n.highlight
     });
     try {
       const d = await callApi('GET', undefined, `?attachments=${encodeURIComponent(n.id)}`);
@@ -136,7 +138,8 @@ export default function DdsNoticesManager() {
       kind: draft.kind, title: draft.title, message: draft.message,
       opensAt: fromInputs(draft.openDate, draft.openTime).toISOString(),
       closesAt: fromInputs(draft.closeDate, draft.closeTime).toISOString(),
-      scheduleIds: draft.scheduleIds
+      scheduleIds: draft.scheduleIds,
+      highlight: draft.highlight ?? draft.kind === 'URGENTE'
     };
     setBusy(true); setError('');
     try {
@@ -214,6 +217,7 @@ function NoticeRow({ notice: n, busy, run, onEdit, onError, reload }: {
             <span className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[10px] font-black uppercase ${kind.cls}`}><kind.Icon size={11}/> {NOTICE_KIND_LABEL[n.kind] || 'Comunicado'}</span>
             <span className={`inline-flex items-center gap-1.5 rounded-full border px-2 py-0.5 text-[10px] font-black uppercase ${state.cls}`}><span className="h-1.5 w-1.5 rounded-full bg-current"/>{state.label}</span>
             {n.attachmentCount > 0 && <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-slate-500"><ImageIcon size={12}/>{n.attachmentCount}</span>}
+            {n.highlight && <span className="inline-flex items-center gap-1 rounded-full border border-red-200 bg-red-50 px-2 py-0.5 text-[10px] font-black uppercase text-red-700"><span className="h-1.5 w-1.5 rounded-full bg-red-500 animate-pulse"/>Alerta piscante</span>}
           </div>
           <p className="font-extrabold text-slate-800">{n.title}</p>
           <p className="text-xs text-slate-500 tabular-nums">{fmt(n.opensAt)} → {fmt(n.closesAt)} · {n.schedules.map(s => s.name).join(', ') || 'sem programação'}</p>
@@ -270,6 +274,14 @@ function NoticeForm({ draft, setDraft, options, busy, progress, onCancel, onSave
           })}
         </div>
       </div>
+
+      <label className="flex items-start gap-2.5 rounded-xl border border-slate-200 bg-white px-3 py-2.5 cursor-pointer">
+        <input type="checkbox" className="mt-0.5 h-4 w-4 accent-red-600" checked={draft.highlight ?? draft.kind === 'URGENTE'} onChange={e => set({ highlight: e.target.checked })}/>
+        <span>
+          <span className="block text-sm font-extrabold text-slate-800">Destacar com alerta piscante</span>
+          <span className="block text-[11px] text-slate-500">As bordas piscam na cor do tipo no link da equipe até o colaborador assinar. Vem ligado no Urgente e pode ser mudado com o comunicado no ar.</span>
+        </span>
+      </label>
 
       <label className="block text-xs font-bold text-slate-600">Título
         <input value={draft.title} disabled={open} maxLength={200} onChange={e => set({ title: e.target.value })} placeholder="Ex.: Novo procedimento de bloqueio de máquinas" className={`mt-1 ${inputCls}`}/>

@@ -679,6 +679,7 @@ model DdsScheduleThemeAttachment {
 model DdsNotice {
   id          String              @id @default(uuid())
   kind        String              @default("AVISO") // URGENTE | AVISO | TREINAMENTO
+  highlight   Boolean?            // alerta piscante no link; vazio = padrão do tipo (só Urgente)
   title       String
   message     String
   opensAt     DateTime

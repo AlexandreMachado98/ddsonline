@@ -64,3 +64,8 @@ export function noticeFarmLabel(farms: string[]): string {
   const label = unique.join(', ');
   return (label || 'Comunicado').slice(0, 150);
 }
+
+/** Alerta piscante no link: escolha do organizador ou, se não escolheu, ligado só no Urgente. */
+export function noticeHighlighted(notice: { kind: string; highlight?: boolean | null }): boolean {
+  return typeof notice.highlight === 'boolean' ? notice.highlight : notice.kind === 'URGENTE';
+}
