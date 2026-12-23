@@ -1,5 +1,7 @@
 'use client';
 
+import { MAX_LIVE_ROOMS } from '@/lib/liveRooms';
+import NoticesLiveStrip from '@/components/NoticesLiveStrip';
 import React, { useState, useEffect, useCallback, useRef, useMemo, Suspense } from 'react';
 import { 
   Play, Users, FileText, CheckCircle2, 
@@ -390,8 +392,8 @@ function AdminPanelContent() {
   }, [currentUser?.id, fetchAllData]);
 
   const handleStartNewMeeting = async (e: React.FormEvent) => {
-    if (activeMeetings.filter(room => room.organizerId === currentUser?.id).length >= 3) {
-      showToast('Você já possui 3 salas abertas. Encerre uma para criar outra.', 'error');
+    if (activeMeetings.filter(room => room.organizerId === currentUser?.id).length >= MAX_LIVE_ROOMS) {
+      showToast(`Você já possui ${MAX_LIVE_ROOMS} salas abertas. Encerre uma para criar outra.`, 'error');
       return;
     }
     e.preventDefault();
@@ -1675,10 +1677,10 @@ function AdminPanelContent() {
         <div className="flex items-center justify-between gap-3 flex-wrap">
           <div>
             <h2 className="font-black text-slate-900 text-base">Salas de DDS em andamento</h2>
-            <p className="text-xs text-slate-500">Alterne entre as salas sem encerrar as outras. O limite é de 3 salas ativas por organizador.</p>
+            <p className="text-xs text-slate-500">Alterne entre as salas sem encerrar as outras. O limite é de {MAX_LIVE_ROOMS} salas ativas por organizador. Comunicados e temas do DDS Semanal não contam.</p>
           </div>
           <span className="px-3 py-1.5 rounded-full bg-emerald-50 text-emerald-800 text-xs font-black border border-emerald-200">
-            {activeMeetings.filter(room => room.organizerId === currentUser?.id).length}/3 salas próprias
+            {activeMeetings.filter(room => room.organizerId === currentUser?.id).length}/{MAX_LIVE_ROOMS} salas próprias
           </span>
         </div>
         {activeMeetings.length === 0 ? (
@@ -1707,6 +1709,8 @@ function AdminPanelContent() {
           </div>
         )}
       </section>
+
+      <NoticesLiveStrip />
 
       {/* ===================================================================== */}
       {/* ABAS DE NAVEGAÇÃO SEGMENTADAS                                         */}
