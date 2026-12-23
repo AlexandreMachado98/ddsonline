@@ -113,7 +113,8 @@ function serializeSchedule(schedule: any, now: Date, quizTitles: Map<string, str
           quizTitle: theme.meeting?.quizzes?.[0]?.title || (theme.quizSourceId ? quizTitles.get(theme.quizSourceId) || null : null),
           quizToken: theme.meeting?.quizzes?.[0]?.shareToken || null,
           quizResponses: theme.meeting?.quizzes?.[0]?._count?.attempts ?? 0,
-          attachmentCount: theme._count?.attachments ?? 0
+          attachmentCount: theme._count?.attachments ?? 0,
+          highlight: Boolean(theme.highlight)
         };
       })
     }))
@@ -516,6 +517,51 @@ export async function PATCH(req: Request) {
         if (theme.meetingId) await copyThemeAttachmentsToMeeting(tx, theme.id, theme.meetingId);
       }, { timeout: 20000 });
       return NextResponse.json({ success: true, count: items.length });
+    }
+
+    // Alerta zebrado piscante no link: só muda a aparência, vale também com o tema aberto.
+    if (body.action === 'set_theme_highlight') {
+      const theme = await prisma.ddsScheduleTheme.findUnique({
+        where: { id: String(body.themeId || '') },
+        include: { week: { include: { schedule: true } } }
+      });
+      if (!theme) return json('Tema não encontrado.', 404);
+      if (!canManage(user, theme.week.schedule)) return json('Acesso negado a esta programação.', 403);
+      if (typeof body.highlight !== 'boolean') return json('Informe se o tema fica destacado.', 400);
+      if (getThemeState(theme, now).state === 'CLOSED') return json('Este tema já foi encerrado.', 400);
+      await prisma.ddsScheduleTheme.update({ where: { id: theme.id }, data: { highlight: body.highlight } });
+      return NextResponse.json({ success: true });
+    }
+
+    // Troca o conteúdo de dois dias da mesma semana (tema, objetivo, questionário, imagens e
+    // destaque). Os horários de cada dia ficam como estão. Só para temas que ainda não abriram:
+    // os abertos ou encerrados já têm lista de presença ligada àquele dia.
+    if (body.action === 'swap_themes') {
+      const ids = [String(body.themeId || ''), String(body.otherThemeId || '')];
+      if (!ids[0] || !ids[1] || ids[0] === ids[1]) return json('Escolha dois dias diferentes.', 400);
+      const pair = await prisma.ddsScheduleTheme.findMany({ where: { id: { in: ids } }, include: { week: { include: { schedule: true } } } });
+      if (pair.length !== 2) return json('Tema não encontrado.', 404);
+      const [a, b] = ids.map(id => pair.find(t => t.id === id)!);
+      if (a.weekId !== b.weekId) return json('Só é possível trocar dias da mesma semana.', 400);
+      if (!canManage(user, a.week.schedule)) return json('Acesso negado a esta programação.', 403);
+      if ([a, b].some(t => getThemeState(t, now).state !== 'LOCKED' || t.meetingId)) {
+        return json('Só é possível trocar dias que ainda não abriram: o tema aberto ou encerrado já tem lista de presença.', 400);
+      }
+      const content = (t: typeof a) => ({ topic: t.topic, objective: t.objective, programmaticContent: t.programmaticContent, quizSourceId: t.quizSourceId, highlight: t.highlight });
+      const opened = await prisma.$transaction(async tx => {
+        // Confere de novo dentro da transação: o tema pode ter aberto enquanto o organizador escolhia.
+        const fresh = await tx.ddsScheduleTheme.findMany({ where: { id: { in: ids } }, select: { meetingId: true, opensAt: true } });
+        if (fresh.some(t => t.meetingId || t.opensAt.getTime() <= Date.now())) return true;
+        await tx.ddsScheduleTheme.update({ where: { id: a.id }, data: content(b) });
+        await tx.ddsScheduleTheme.update({ where: { id: b.id }, data: content(a) });
+        // As imagens acompanham o conteúdo: cada uma passa para o outro dia.
+        const [attA, attB] = await Promise.all([a.id, b.id].map(themeId => tx.ddsScheduleThemeAttachment.findMany({ where: { themeId }, select: { id: true } })));
+        if (attA.length) await tx.ddsScheduleThemeAttachment.updateMany({ where: { id: { in: attA.map(x => x.id) } }, data: { themeId: b.id } });
+        if (attB.length) await tx.ddsScheduleThemeAttachment.updateMany({ where: { id: { in: attB.map(x => x.id) } }, data: { themeId: a.id } });
+        return false;
+      }, { timeout: 20000 });
+      if (opened) return json('Um dos temas acabou de abrir: só é possível trocar dias que ainda não abriram.', 409);
+      return NextResponse.json({ success: true });
     }
 
     if (body.action === 'reopen_theme' || body.action === 'close_theme') {

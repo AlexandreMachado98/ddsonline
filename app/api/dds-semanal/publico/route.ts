@@ -59,7 +59,8 @@ export async function GET(req: Request) {
         objective: available ? theme.objective : null,
         meetingId: available ? theme.meetingId : null,
         quizToken: available ? theme.meeting?.quizzes?.[0]?.shareToken || null : null,
-        attachmentCount: available ? theme._count?.attachments ?? 0 : 0
+        attachmentCount: available ? theme._count?.attachments ?? 0 : 0,
+        highlight: available && Boolean(theme.highlight)
       };
     };
 

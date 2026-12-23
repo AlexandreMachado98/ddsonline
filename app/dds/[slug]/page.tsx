@@ -16,6 +16,7 @@ type PublicTheme = {
   opensAt: string; closesAt: string; availableUntil: string | null;
   topic: string | null; objective: string | null; meetingId: string | null; quizToken: string | null;
   attachmentCount: number;
+  highlight?: boolean;
 };
 type PublicNotice = {
   id: string; kind: 'URGENTE' | 'AVISO' | 'TREINAMENTO' | string; title: string; message: string;
@@ -121,8 +122,15 @@ export default function WeeklyDdsPublicPage() {
   }, [data, load]);
 
   const notices = data?.notices || [];
-  const pendingAlerts = notices.filter(n => n.highlight && n.meetingId && !signed.has(n.meetingId));
-  const urgentPending = pendingAlerts.some(n => n.kind === 'URGENTE');
+  // Comunicados e temas destacados que este celular ainda não assinou (faixa do topo e vibração).
+  const highlightedThemes = [...(data?.reopenedElsewhere || []), ...(data?.week?.themes || [])]
+    .filter(t => t.highlight && t.meetingId && !signed.has(t.meetingId));
+  const pendingAlerts: { id: string; kind: string }[] = [
+    ...notices.filter(n => n.highlight && n.meetingId && !signed.has(n.meetingId)).map(n => ({ id: n.id, kind: String(n.kind) })),
+    ...highlightedThemes.map(t => ({ id: t.id, kind: 'TEMA' }))
+  ];
+  const urgentPending = pendingAlerts.some(n => n.kind === 'URGENTE' || n.kind === 'TEMA');
+  const alertNoun = (kind: string) => kind === 'URGENTE' ? 'comunicado URGENTE' : kind === 'TEMA' ? 'tema em destaque' : kind === 'TREINAMENTO' ? 'treinamento' : 'comunicado';
 
   // Android: vibra uma vez no primeiro toque na tela quando há comunicado urgente para assinar.
   // (O navegador só permite vibrar depois de um toque; o iPhone não vibra por site.)
@@ -153,8 +161,8 @@ export default function WeeklyDdsPublicPage() {
             <AlertTriangle size={18} className="shrink-0 animate-pulse"/>
             <span className="flex-1">
               {pendingAlerts.length === 1
-                ? `1 ${urgentPending ? 'comunicado URGENTE' : pendingAlerts[0].kind === 'TREINAMENTO' ? 'treinamento' : 'comunicado'} para assinar`
-                : `${pendingAlerts.length} comunicados para assinar${urgentPending ? ' (há URGENTE)' : ''}`}
+                ? `1 ${alertNoun(pendingAlerts[0].kind)} para assinar`
+                : `${pendingAlerts.length} ${pendingAlerts.every(a => a.kind === 'TEMA') ? 'temas em destaque' : 'avisos'} para assinar${pendingAlerts.some(a => a.kind === 'URGENTE') ? ' (há URGENTE)' : ''}`}
             </span>
             <span className="text-xs font-bold underline shrink-0">Ver agora</span>
           </span>
@@ -191,8 +199,8 @@ export default function WeeklyDdsPublicPage() {
               </div>
             )}
 
-            {data.reopenedElsewhere.map(t => <ThemeCard key={t.id} slug={slug} theme={t} now={now} reopenedFromOtherWeek/>)}
-            {themes.map(t => <ThemeCard key={t.id} slug={slug} theme={t} now={now} isToday={t.state === 'OPEN'}/>)}
+            {data.reopenedElsewhere.map(t => <ThemeCard key={t.id} slug={slug} theme={t} now={now} reopenedFromOtherWeek signed={!!t.meetingId && signed.has(t.meetingId)}/>)}
+            {themes.map(t => <ThemeCard key={t.id} slug={slug} theme={t} now={now} isToday={t.state === 'OPEN'} signed={!!t.meetingId && signed.has(t.meetingId)}/>)}
 
             <p className="pt-2 text-center text-[11px] text-slate-400">Os temas liberam e encerram automaticamente. Guarde este link: ele é o mesmo todas as semanas.</p>
           </>
@@ -249,7 +257,7 @@ function NoticeCard({ slug, notice, now, signed }: { slug: string; notice: Publi
     : card;
 }
 
-function ThemeCard({ slug, theme, now, isToday, reopenedFromOtherWeek }: { slug: string; theme: PublicTheme; now: number; isToday?: boolean; reopenedFromOtherWeek?: boolean }) {
+function ThemeCard({ slug, theme, now, isToday, reopenedFromOtherWeek, signed }: { slug: string; theme: PublicTheme; now: number; isToday?: boolean; reopenedFromOtherWeek?: boolean; signed?: boolean }) {
   const day = DAY_TITLE[new Date(theme.opensAt).getDay()];
 
   if (theme.state === 'LOCKED') {
@@ -278,8 +286,10 @@ function ThemeCard({ slug, theme, now, isToday, reopenedFromOtherWeek }: { slug:
 
   const reopened = theme.state === 'REOPENED';
   const until = theme.availableUntil || theme.closesAt;
-  return (
-    <div className={`rounded-2xl border-2 bg-white px-4 py-4 space-y-2 ${reopened ? 'border-blue-300' : 'border-emerald-400 shadow-[0_0_0_4px_rgba(16,185,129,0.12)]'}`}>
+  // Tema destacado pelo organizador: moldura zebrada piscando, como o comunicado urgente, até assinar.
+  const alert = Boolean(theme.highlight && !signed);
+  const card = (
+    <div id={alert ? undefined : `aviso-${theme.id}`} className={`scroll-mt-16 rounded-2xl border-2 bg-white px-4 py-4 space-y-2 ${alert ? 'border-transparent' : signed ? 'border-emerald-400' : reopened ? 'border-blue-300' : 'border-emerald-400 shadow-[0_0_0_4px_rgba(16,185,129,0.12)]'}`}>
       <div className="flex items-center justify-between gap-2">
         <span className={`text-[11px] font-black uppercase tracking-wider ${reopened ? 'text-blue-700' : 'text-emerald-700'}`}>
           {isToday ? 'Tema de hoje · ' : ''}{day}{reopenedFromOtherWeek ? ' (semana anterior)' : ''}
@@ -288,13 +298,18 @@ function ThemeCard({ slug, theme, now, isToday, reopenedFromOtherWeek }: { slug:
           <span className="h-1.5 w-1.5 rounded-full bg-current"/>{reopened ? 'Reaberto' : 'Aberto'}
         </span>
       </div>
+      {(alert || (theme.highlight && signed)) && (
+        signed
+          ? <span className="inline-flex items-center gap-1 rounded-full bg-emerald-600 px-2.5 py-0.5 text-[10px] font-black uppercase text-white"><CheckCircle2 size={12}/> Assinado</span>
+          : <span className="inline-flex items-center gap-1.5 rounded-full bg-red-600 px-2.5 py-0.5 text-[10px] font-black uppercase tracking-wider text-white"><AlertTriangle size={12}/> Tema em destaque</span>
+      )}
       <h2 className="text-lg font-black text-slate-900 leading-snug">{theme.topic}</h2>
       {theme.objective && <p className="text-sm text-slate-600">{theme.objective}</p>}
       {theme.attachmentCount > 0 && <p className="text-xs font-semibold text-slate-600 inline-flex items-center gap-1.5"><ImageIcon size={13} className="text-emerald-600"/> {theme.attachmentCount === 1 ? '1 imagem do tema' : `${theme.attachmentCount} imagens do tema`} para ver ao abrir</p>}
       <p className="text-xs text-slate-500 inline-flex items-center gap-1.5"><Clock3 size={13}/> Aberto até {fmtLong(until)} · faltam {remaining(until, now)}</p>
       {theme.meetingId ? (
         <>
-          <Link href={`/presencial?id=${encodeURIComponent(theme.meetingId)}&semana=${encodeURIComponent(slug)}${theme.quizToken ? `&quiz=${encodeURIComponent(theme.quizToken)}` : ''}`} className={`flex items-center justify-center gap-2 rounded-xl py-3 text-sm font-extrabold text-white ${reopened ? 'bg-blue-600 hover:bg-blue-700' : 'bg-emerald-600 hover:bg-emerald-700'}`}>
+          <Link href={`/presencial?id=${encodeURIComponent(theme.meetingId)}&semana=${encodeURIComponent(slug)}${theme.quizToken ? `&quiz=${encodeURIComponent(theme.quizToken)}` : ''}${alert ? '&alerta=URGENTE' : ''}`} className={`flex items-center justify-center gap-2 rounded-xl py-3 text-sm font-extrabold text-white ${reopened ? 'bg-blue-600 hover:bg-blue-700' : 'bg-emerald-600 hover:bg-emerald-700'}`}>
             <PenTool size={16}/> Abrir tema e assinar presença
           </Link>
           {theme.quizToken && (
@@ -309,4 +324,7 @@ function ThemeCard({ slug, theme, now, isToday, reopenedFromOtherWeek }: { slug:
       )}
     </div>
   );
+  return alert
+    ? <div id={`aviso-${theme.id}`} className="notice-alert-urgent scroll-mt-16">{card}</div>
+    : card;
 }
