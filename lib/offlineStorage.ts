@@ -8,6 +8,7 @@ export interface OfflineAttendance {
   cpf: string; // Função / Cargo
   registration?: string; // Matrícula do colaborador
   visitor?: boolean; // Visitante / terceiro sem matrícula
+  acknowledgedNotices?: string[]; // Comunicados confirmados ("Li e estou ciente") antes do tema: recebem a mesma assinatura
   savedSelfie: string;
   savedSignature: string;
   timestamp: string;
@@ -228,6 +229,7 @@ export async function syncOfflineQueue(
           savedSelfie: item.savedSelfie,
           savedSignature: item.savedSignature,
           meetingId: item.meetingId,
+          ...(item.acknowledgedNotices?.length ? { acknowledgedNotices: item.acknowledgedNotices } : {}),
           // Assinada sem internet: não havia como carregar a pesquisa de fixação na hora.
           offlineSync: true
         })
