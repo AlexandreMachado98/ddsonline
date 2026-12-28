@@ -14,6 +14,7 @@
 // DELETE { id }                                                (só comunicados que ainda não abriram)
 
 import { NextResponse } from 'next/server';
+import { noticeAckTopics } from '@/lib/noticeAck';
 import prisma from '@/lib/prisma';
 import { getAuthenticatedUser } from '@/lib/auth';
 import { ensureDdsScheduleTables } from '@/lib/ddsScheduleTables';
@@ -111,13 +112,15 @@ export async function GET(req: Request) {
         prisma.attendance.findMany({ where: { meetingId: fresh.meetingId, NOT: { selfie: '' } }, select: { id: true } }),
         prisma.attendance.findMany({ where: { meetingId: fresh.meetingId, NOT: { signature: '' } }, select: { id: true } })
       ]);
+      const ackTopics = await noticeAckTopics(attendees.map(a => a.id));
       const hasSelfie = new Set(withSelfie.map(a => a.id));
       const hasSignature = new Set(withSignature.map(a => a.id));
       return NextResponse.json({
         success: true, now, state, availableUntil, meetingId: fresh.meetingId,
         signatures: attendees.map(a => ({
           id: a.id, name: a.name, role: a.cpf, registration: a.registration, createdAt: a.createdAt,
-          hasSelfie: hasSelfie.has(a.id), hasSignature: hasSignature.has(a.id), quizScore: null
+          hasSelfie: hasSelfie.has(a.id), hasSignature: hasSignature.has(a.id), quizScore: null,
+          ...(ackTopics.has(a.id) ? { acknowledgedFrom: ackTopics.get(a.id) } : {})
         }))
       }, { headers: noStore });
     }

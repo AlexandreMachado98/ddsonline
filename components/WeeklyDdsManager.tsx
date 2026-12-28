@@ -3,7 +3,7 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   CalendarDays, Check, ChevronDown, ChevronRight, ClipboardCheck, Copy, Download, Eraser, ExternalLink, Link2, Loader2, Lock, Pencil,
-  FileDown, Image as ImageIcon, Plus, Power, QrCode, RefreshCw, RotateCcw, Table2, Trash2, Users, X, AlertTriangle, ArrowLeftRight } from 'lucide-react';
+  FileDown, Image as ImageIcon, Plus, Power, QrCode, RefreshCw, RotateCcw, Table2, Trash2, Users, X, AlertTriangle, ArrowLeftRight, ShieldCheck } from 'lucide-react';
 import { QRCodeCanvas } from 'qrcode.react';
 import AttachmentManager, { type DdsAttachment } from '@/components/AttachmentManager';
 import {
@@ -867,7 +867,7 @@ export async function downloadThemeAttendancePdf(meetingId: string) {
   });
 }
 
-type LiveSignature = { id: string; name: string; role: string; registration: string | null; createdAt: string; hasSelfie: boolean; hasSignature?: boolean; quizScore: number | null };
+type LiveSignature = { id: string; name: string; role: string; registration: string | null; createdAt: string; hasSelfie: boolean; hasSignature?: boolean; quizScore: number | null; acknowledgedFrom?: string };
 
 /** Lista de assinaturas do tema, atualizada a cada 10 s enquanto o tema aceita assinaturas. */
 export function LiveSignatures({ themeId, topic, onError, onDownloadPdf, pdfBusy, onCountChange, api = API, emptyClosedText = 'Este tema não recebeu assinaturas.' }: {
@@ -964,7 +964,9 @@ export function LiveSignatures({ themeId, topic, onError, onDownloadPdf, pdfBusy
                 <tr className={`border-b border-slate-100 last:border-0 ${newIds.has(s.id) ? 'bg-emerald-50' : ''}`}>
                   <td className="py-2 px-3 text-slate-400 tabular-nums">{data.signatures.length - data.signatures.indexOf(s)}</td>
                   <td className="py-2 px-3 text-xs text-slate-500 tabular-nums whitespace-nowrap">{time(s.createdAt)}</td>
-                  <td className="py-2 px-3 font-semibold text-slate-800">{s.name}{newIds.has(s.id) && <span className="ml-2 rounded-full bg-emerald-600 px-1.5 py-0.5 text-[9px] font-black uppercase text-white">novo</span>}</td>
+                  <td className="py-2 px-3 font-semibold text-slate-800">{s.name}{newIds.has(s.id) && <span className="ml-2 rounded-full bg-emerald-600 px-1.5 py-0.5 text-[9px] font-black uppercase text-white">novo</span>}
+                    {s.acknowledgedFrom && <span title={`Confirmou "Li e estou ciente" antes do DDS "${s.acknowledgedFrom}". A assinatura foi copiada da lista desse DDS.`} className="mt-0.5 flex w-fit items-center gap-1 rounded-full border border-amber-200 bg-amber-50 px-2 py-0.5 text-[10px] font-black uppercase text-amber-800"><ShieldCheck size={11}/> Via ciência · DDS {s.acknowledgedFrom}</span>}
+                  </td>
                   <td className="py-2 px-3 text-slate-600">{s.role}</td>
                   <td className="py-2 px-3 font-mono text-slate-600">{s.registration || '—'}</td>
                   <td className="py-2 px-3">{s.quizScore === null ? <span className="text-slate-400 text-xs">—</span> : <span className={`text-xs font-bold ${s.quizScore >= 70 ? 'text-emerald-700' : 'text-amber-700'}`}>{Math.round(s.quizScore)}%</span>}</td>
@@ -985,6 +987,9 @@ export function LiveSignatures({ themeId, topic, onError, onDownloadPdf, pdfBusy
             ))}</tbody>
           </table>
         </div>
+      )}
+      {data.signatures.some(s => s.acknowledgedFrom) && (
+        <p className="text-[11px] text-slate-500 flex items-start gap-1.5"><ShieldCheck size={12} className="mt-0.5 shrink-0 text-amber-600"/> <span><strong className="text-amber-800">Via ciência</strong>: a pessoa leu o comunicado e confirmou &quot;Li e estou ciente&quot; antes do DDS indicado; a assinatura foi copiada da lista desse DDS.</span></p>
       )}
     </div>
   );

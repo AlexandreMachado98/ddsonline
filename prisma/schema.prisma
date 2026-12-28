@@ -137,6 +137,7 @@ model Attendance {
   quizAttempts  QuizAttempt[]
   quizProofHash String?
   feedback      DdsFeedback?
+  noticeAck     DdsNoticeAcknowledgment?
 
   @@index([meetingId, createdAt])
 }
@@ -699,6 +700,16 @@ model DdsNotice {
   @@index([organizerId])
   @@index([companyId])
   @@index([opensAt])
+}
+
+// Assinatura de comunicado copiada da assinatura de um tema do DDS Semanal, depois de o
+// colaborador confirmar "Li e estou ciente" na janela obrigatória antes do tema.
+model DdsNoticeAcknowledgment {
+  attendanceId   String     @id
+  attendance     Attendance @relation(fields: [attendanceId], references: [id], onDelete: Cascade)
+  themeMeetingId String?
+  themeTopic     String
+  createdAt      DateTime   @default(now())
 }
 
 model DdsNoticeSchedule {

@@ -29,6 +29,8 @@ export interface AttendanceData {
   createdAt: string;
   exitReason?: string;
   exitSignature?: string;
+  /** Comunicado: assinatura copiada do DDS Semanal (tema) depois de "Li e estou ciente". */
+  acknowledgedFrom?: string;
 }
 
 /**
@@ -805,7 +807,7 @@ export async function generateDdsPdf(meeting: MeetingData): Promise<void> {
   const tableRows = attendeesList.map((a, idx) => {
     return [
       String(idx + 1),
-      sanitizeMarkdownText(a.name.replace(/\(Saída:.*\)/, '')),
+      sanitizeMarkdownText(a.name.replace(/\(Saída:.*\)/, '')) + (a.acknowledgedFrom ? `\nVia ciência no DDS: ${sanitizeMarkdownText(a.acknowledgedFrom)}` : ''),
       sanitizeMarkdownText(a.cpf || '-'),
       new Date(a.createdAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
       '', // Status pill drawn manually
@@ -963,6 +965,29 @@ export async function generateDdsPdf(meeting: MeetingData): Promise<void> {
   });
 
   let finalY = (doc as any).lastAutoTable.finalY + 12;
+
+  // --- Legenda das assinaturas vindas da ciência antes do DDS Semanal (comunicados) ---
+  const viaAck = attendeesList.filter(a => a.acknowledgedFrom).length;
+  if (viaAck > 0) {
+    const note = `${viaAck} ${viaAck === 1 ? 'assinatura marcada' : 'assinaturas marcadas'} "Via ciência no DDS": a pessoa leu este comunicado e confirmou "Li e estou ciente" antes do DDS indicado; a assinatura foi copiada da lista de presença desse DDS.`;
+    doc.setFont('helvetica', 'normal');
+    doc.setFontSize(7.5);
+    const lines = doc.splitTextToSize(note, pageWidth - 36);
+    const boxH = lines.length * 3.6 + 6;
+    if (finalY + boxH + 6 > pageHeight - 25) {
+      doc.addPage();
+      finalY = 25;
+    }
+    doc.setFillColor(255, 251, 235);
+    doc.setDrawColor(253, 230, 138);
+    doc.setLineWidth(0.2);
+    doc.roundedRect(14, finalY - 4, pageWidth - 28, boxH, 2, 2, 'FD');
+    doc.setFont('helvetica', 'normal');
+    doc.setFontSize(7.5);
+    doc.setTextColor(146, 64, 14);
+    doc.text(lines, 18, finalY + 0.5);
+    finalY += boxH + 6;
+  }
 
   // --- RESUMO DA PESQUISA DE FIXAÇÃO (detalhes no relatório "Pesquisa de fixação") ---
   const feedback = meeting.feedbackSummary;

@@ -408,6 +408,11 @@ export default function DdsReportPreviewModal({
                             </td>
                             <td className="p-2 font-bold text-slate-900">
                               {attendee.name.replace(/\(Saída:.*\)/, '').trim()}
+                              {attendee.acknowledgedFrom && (
+                                <span className="mt-0.5 block w-fit rounded-md border border-amber-200 bg-amber-50 px-1.5 py-0.5 text-[9px] font-bold text-amber-800" title="Leu o comunicado e confirmou Li e estou ciente antes do DDS; a assinatura foi copiada da lista desse DDS.">
+                                  Via ciência no DDS: {attendee.acknowledgedFrom}
+                                </span>
+                              )}
                             </td>
                             <td className="p-2 text-slate-600 font-medium">
                               {attendee.cpf || '-'}

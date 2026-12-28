@@ -1,6 +1,7 @@
 // app/api/reuniao/route.ts
 import { NextResponse } from 'next/server';
 import { MAX_LIVE_ROOMS, manualRoomsOnly } from '@/lib/liveRooms';
+import { withNoticeAck } from '@/lib/noticeAck';
 import prisma from '@/lib/prisma';
 import { getAuthenticatedUser, logSecurityEvent } from '@/lib/auth';
 import { ensureDdsScheduleTables } from '@/lib/ddsScheduleTables';
@@ -176,7 +177,9 @@ export async function GET(req: Request) {
         }
 
         const fixationSurvey = await meetingSurveyEnabled(meeting.id, meeting.classification);
-        return NextResponse.json({ success: true, meeting: { ...meeting, feedbackSummary, fixationSurvey } });
+        // Comunicado: marca as assinaturas que vieram da ciência antes de um tema do DDS Semanal.
+        const attendees = await withNoticeAck(meeting.attendees);
+        return NextResponse.json({ success: true, meeting: { ...meeting, attendees, feedbackSummary, fixationSurvey } });
       }
 
       // Projeção ultraleve para participantes (QR Code / tela do colaborador):

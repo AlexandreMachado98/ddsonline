@@ -23,7 +23,8 @@ async function replicateToAcknowledgedNotices(
   raw: unknown,
   themeMeetingId: string,
   companyId: string | null,
-  person: { name: string; cpf: string; registration: string | null; selfie: string; signature: string }
+  person: { name: string; cpf: string; registration: string | null; selfie: string; signature: string },
+  themeTopic: string
 ): Promise<string[]> {
   if (!Array.isArray(raw)) return [];
   const ids = Array.from(new Set(raw.filter((v): v is string => typeof v === 'string' && v.length > 0 && v.length <= 64 && v !== themeMeetingId))).slice(0, 10);
@@ -52,13 +53,18 @@ async function replicateToAcknowledgedNotices(
         const current = await tx.meeting.findUnique({ where: { id: target.id }, select: { status: true, attendanceCollectionOpen: true } });
         if (!current || (current.status !== 'LIVE' && !current.attendanceCollectionOpen)) return false;
         if (await tx.attendance.findFirst({ where: { meetingId: target.id, OR: samePerson }, select: { id: true } })) return true;
-        await tx.attendance.create({
+        const created = await tx.attendance.create({
           data: {
             name: person.name, cpf: person.cpf, registration: person.registration,
             selfie, signature: person.signature,
             quizProofHash: createHash('sha256').update(randomBytes(32).toString('hex')).digest('hex'),
             meetingId: target.id
-          }
+          },
+          select: { id: true }
+        });
+        // Marca na lista do comunicado que a assinatura veio da ciência antes do tema.
+        await tx.ddsNoticeAcknowledgment.create({
+          data: { attendanceId: created.id, themeMeetingId, themeTopic: themeTopic.slice(0, 200) }
         });
         return true;
       });
@@ -268,7 +274,7 @@ export async function POST(req: Request) {
     const replicatedNotices = await replicateToAcknowledgedNotices(body.acknowledgedNotices, meeting.id, companyId, {
       name: trimmedName, cpf: trimmedCpf, registration: storedRegistration,
       selfie: sanitizedSelfie || saved.attendance.selfie || '', signature: sanitizedSignature || saved.attendance.signature || ''
-    });
+    }, meeting.topic || 'DDS');
 
     const { quizProofHash: _privateProof, ...safeAttendance } = saved.attendance;
     return NextResponse.json({
