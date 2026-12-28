@@ -1,0 +1,237 @@
+// app/api/reuniao/editor/route.ts
+// Editor de listas de presença (Configurações → Editor de listas).
+// Muda tema, local, classificação, instrutor, datas, objetivo, conteúdo e anexos de uma
+// lista que já tem assinaturas, sem tocar nas assinaturas. Cada edição fica no histórico
+// (MeetingEditLog) e, com a lista fechada, o código de integridade da ata é recalculado.
+//
+// GET ?q=&page=   → listas com assinaturas que o usuário pode editar
+// GET ?id=        → dados da lista para edição (anexos, assinantes, histórico)
+// PUT { meetingId, topic, farm, classification, instructorName, objective,
+//       programmaticContent, createdAt, endedAt, attachments? }
+import { NextResponse } from 'next/server';
+import prisma from '@/lib/prisma';
+import { getAuthenticatedUser, logSecurityEvent } from '@/lib/auth';
+import { validateAttachment } from '@/lib/fileValidation';
+import { computeDocumentHash } from '@/lib/ddsScheduleSync';
+import { EDITABLE_FIELDS, ensureMeetingEditLogTable, type EditableField, type FieldChange } from '@/lib/meetingEditLog';
+
+export const dynamic = 'force-dynamic';
+const noStore = { 'Cache-Control': 'no-store, max-age=0' };
+const fail = (error: string, status: number) => NextResponse.json({ success: false, error }, { status, headers: noStore });
+
+const PAGE_SIZE = 25;
+const CLASSIFICATIONS = ['DDS', 'Treinamento', 'Campanha', 'Comunicado'];
+
+type User = NonNullable<Awaited<ReturnType<typeof getAuthenticatedUser>>>;
+/** Mesmas regras do "Editar DDS" do Histórico: o organizador da lista ou o Super Admin. */
+const ownerWhere = (user: User) => (user.role === 'SUPER_ADMIN' ? {} : { organizerId: user.id });
+const canEdit = (user: User, meeting: { organizerId: string | null }) => user.role === 'SUPER_ADMIN' || meeting.organizerId === user.id;
+
+const cleanText = (v: unknown, max: number) => (typeof v === 'string' ? v.replace(/\r\n/g, '\n').trim().slice(0, max) : '');
+const asIso = (d: Date | null | undefined) => (d ? d.toISOString() : null);
+
+export async function GET(req: Request) {
+  const user = await getAuthenticatedUser(req);
+  if (!user) return fail('Sessão expirada. Faça login novamente.', 401);
+  const url = new URL(req.url);
+  const id = url.searchParams.get('id');
+
+  if (!id) {
+    const q = (url.searchParams.get('q') || '').trim().slice(0, 100);
+    const page = Math.max(0, Math.min(200, Number(url.searchParams.get('page')) || 0));
+    const where: any = {
+      ...ownerWhere(user),
+      attendees: { some: {} },
+      ...(q ? { OR: [{ topic: { contains: q, mode: 'insensitive' } }, { farm: { contains: q, mode: 'insensitive' } }, { instructorName: { contains: q, mode: 'insensitive' } }] } : {})
+    };
+    const rows = await prisma.meeting.findMany({
+      where, orderBy: { createdAt: 'desc' }, skip: page * PAGE_SIZE, take: PAGE_SIZE + 1,
+      select: {
+        id: true, topic: true, farm: true, classification: true, status: true, createdAt: true, endedAt: true,
+        attendanceCollectionOpen: true, _count: { select: { attendees: true } },
+        weeklyTheme: { select: { id: true } }, weeklyNotice: { select: { id: true } }
+      }
+    });
+    return NextResponse.json({
+      success: true,
+      hasMore: rows.length > PAGE_SIZE,
+      lists: rows.slice(0, PAGE_SIZE).map(m => ({
+        id: m.id, topic: m.topic, farm: m.farm, classification: m.classification, status: m.status,
+        createdAt: m.createdAt, endedAt: m.endedAt, collectionOpen: m.attendanceCollectionOpen,
+        signatures: m._count.attendees,
+        origin: m.weeklyTheme ? 'weekly' : m.weeklyNotice ? 'notice' : 'room'
+      }))
+    }, { headers: noStore });
+  }
+
+  const meeting = await prisma.meeting.findUnique({
+    where: { id },
+    select: {
+      id: true, topic: true, farm: true, classification: true, status: true, createdAt: true, endedAt: true,
+      instructorName: true, objective: true, programmaticContent: true, organizerId: true, documentHash: true,
+      attendanceCollectionOpen: true,
+      organizer: { select: { name: true } },
+      attendees: { orderBy: { createdAt: 'asc' }, select: { id: true, name: true, cpf: true, createdAt: true } },
+      attachments: { orderBy: { order: 'asc' }, select: { id: true, fileName: true, displayName: true, description: true, mimeType: true, fileSize: true, fileData: true, pageCount: true, order: true } },
+      weeklyTheme: { select: { id: true } }, weeklyNotice: { select: { id: true } }
+    }
+  });
+  if (!meeting) return fail('Lista não encontrada.', 404);
+  if (!canEdit(user, meeting)) return fail('Você não tem permissão para editar esta lista.', 403);
+
+  let history: any[] = [];
+  if (await ensureMeetingEditLogTable()) {
+    history = await prisma.meetingEditLog.findMany({
+      where: { meetingId: id }, orderBy: { createdAt: 'desc' }, take: 30,
+      select: { id: true, userName: true, changes: true, createdAt: true }
+    });
+  }
+  const { weeklyTheme, weeklyNotice, organizerId: _o, ...rest } = meeting;
+  return NextResponse.json({
+    success: true,
+    meeting: { ...rest, origin: weeklyTheme ? 'weekly' : weeklyNotice ? 'notice' : 'room' },
+    history
+  }, { headers: noStore });
+}
+
+export async function PUT(req: Request) {
+  const user = await getAuthenticatedUser(req);
+  if (!user) return fail('Sessão expirada. Faça login novamente.', 401);
+  const body = await req.json().catch(() => ({}));
+  const meetingId = typeof body.meetingId === 'string' ? body.meetingId : '';
+  if (!meetingId) return fail('Informe a lista que deseja editar.', 400);
+
+  const existing = await prisma.meeting.findUnique({ where: { id: meetingId }, select: { organizerId: true, status: true } });
+  if (!existing) return fail('Lista não encontrada.', 404);
+  if (!canEdit(user, existing)) {
+    logSecurityEvent('FORBIDDEN_ACCESS', { userId: user.id, path: `PUT /api/reuniao/editor (${meetingId})`, reason: 'IDOR_ATTEMPT_ON_LIST_EDITOR' });
+    return fail('Você não tem permissão para editar esta lista.', 403);
+  }
+
+  // ---- Validação dos campos ----
+  const topic = cleanText(body.topic, 200);
+  if (topic.length < 2) return fail('Informe o tema (mínimo 2 caracteres).', 400);
+  const farm = cleanText(body.farm, 150);
+  if (!farm) return fail('Informe o local / unidade.', 400);
+  const classification = CLASSIFICATIONS.includes(body.classification) ? body.classification : 'DDS';
+  const instructorName = cleanText(body.instructorName, 100) || null;
+  const objective = cleanText(body.objective, 1000) || null;
+  const programmaticContent = cleanText(body.programmaticContent, 3000) || null;
+  const createdAt = new Date(body.createdAt);
+  if (!body.createdAt || Number.isNaN(createdAt.getTime())) return fail('Data de início inválida.', 400);
+  let endedAt: Date | null = null;
+  if (body.endedAt) {
+    endedAt = new Date(body.endedAt);
+    if (Number.isNaN(endedAt.getTime())) return fail('Data de encerramento inválida.', 400);
+    if (endedAt < createdAt) return fail('O encerramento não pode ser antes do início.', 400);
+  } else if (existing.status === 'ENDED') {
+    return fail('Informe a data de encerramento da lista.', 400);
+  }
+
+  // ---- Anexos (opcional): itens salvos vêm só com id; novos, com o conteúdo ----
+  type NewAtt = { fileName: string; displayName: string; description: string | null; mimeType: string; fileSize: number; fileData: string; pageCount: number; order: number };
+  let attachmentPlan: { keep: { id: string; displayName: string; description: string | null; order: number }[]; create: NewAtt[] } | null = null;
+  if (Array.isArray(body.attachments)) {
+    if (body.attachments.length > 10) return fail('A lista aceita no máximo 10 anexos.', 400);
+    const saved = await prisma.meetingAttachment.findMany({ where: { meetingId }, select: { id: true } });
+    const savedIds = new Set(saved.map(a => a.id));
+    attachmentPlan = { keep: [], create: [] };
+    for (let idx = 0; idx < body.attachments.length; idx++) {
+      const att = body.attachments[idx] || {};
+      const displayName = String(att.displayName || att.fileName || `Anexo ${idx + 1}`).slice(0, 100);
+      const description = att.description ? String(att.description).slice(0, 500).trim() : null;
+      if (typeof att.id === 'string' && savedIds.has(att.id) && !att.fileData) {
+        attachmentPlan.keep.push({ id: att.id, displayName, description, order: idx });
+        continue;
+      }
+      const check = validateAttachment(att);
+      if (!check.valid) return fail(`Anexo ${idx + 1}: ${check.error}`, 400);
+      attachmentPlan.create.push({
+        fileName: String(att.fileName).slice(0, 100), displayName, description,
+        mimeType: check.detectedMime || String(att.mimeType || 'image/jpeg').slice(0, 50),
+        fileSize: Number(att.fileSize) || Math.round(String(att.fileData).length * 0.75),
+        fileData: att.fileData, pageCount: Number(att.pageCount) || 1, order: idx
+      });
+    }
+  }
+
+  const logReady = await ensureMeetingEditLogTable();
+
+  const result = await prisma.$transaction(async tx => {
+    // Mesmo bloqueio das assinaturas: ninguém assina no meio da edição.
+    await tx.$queryRawUnsafe('SELECT 1 AS lock_acquired FROM pg_advisory_xact_lock(hashtext($1))', meetingId);
+    const before = await tx.meeting.findUnique({
+      where: { id: meetingId },
+      select: {
+        topic: true, farm: true, classification: true, instructorName: true, objective: true, programmaticContent: true,
+        createdAt: true, endedAt: true, status: true,
+        attachments: { orderBy: { order: 'asc' }, select: { id: true, displayName: true, fileName: true } }
+      }
+    });
+    if (!before) return null;
+
+    const next: Record<EditableField, string | Date | null> = { topic, farm, classification, instructorName, objective, programmaticContent, createdAt, endedAt };
+    const changes: FieldChange[] = [];
+    for (const field of Object.keys(EDITABLE_FIELDS) as EditableField[]) {
+      const b = before[field] instanceof Date ? asIso(before[field] as Date) : ((before[field] as string | null) ?? null);
+      const a = next[field] instanceof Date ? asIso(next[field] as Date) : ((next[field] as string | null) ?? null);
+      // Datas: compara no minuto (o formulário trabalha em minutos).
+      const same = (field === 'createdAt' || field === 'endedAt')
+        ? (b ? Math.floor(Date.parse(b) / 60000) : null) === (a ? Math.floor(Date.parse(a) / 60000) : null)
+        : (b || null) === (a || null);
+      if (!same) changes.push({ field, label: EDITABLE_FIELDS[field], before: b, after: a });
+    }
+
+    const data: any = {};
+    for (const c of changes) data[c.field] = next[c.field as EditableField];
+
+    if (attachmentPlan) {
+      const keptIds = attachmentPlan.keep.map(k => k.id);
+      const beforeNames = before.attachments.map(a => a.displayName || a.fileName);
+      await tx.meetingAttachment.deleteMany({ where: { meetingId, id: { notIn: keptIds } } });
+      for (const k of attachmentPlan.keep) {
+        await tx.meetingAttachment.update({ where: { id: k.id }, data: { displayName: k.displayName, description: k.description, order: k.order } });
+      }
+      if (attachmentPlan.create.length) {
+        await tx.meetingAttachment.createMany({ data: attachmentPlan.create.map(c => ({ ...c, meetingId })) });
+      }
+      const after = await tx.meetingAttachment.findMany({ where: { meetingId }, orderBy: { order: 'asc' }, select: { displayName: true, fileName: true } });
+      const afterNames = after.map(a => a.displayName || a.fileName);
+      if (beforeNames.join('\n') !== afterNames.join('\n') || attachmentPlan.create.length) {
+        changes.push({ field: 'attachments', label: 'Anexos', before: beforeNames.join(', ') || null, after: afterNames.join(', ') || null });
+      }
+    }
+
+    if (!changes.length) return { changes };
+
+    if (Object.keys(data).length) await tx.meeting.update({ where: { id: meetingId }, data });
+
+    // Lista fechada: recalcula o código de integridade com o tema/datas/anexos novos.
+    const current = await tx.meeting.findUnique({
+      where: { id: meetingId },
+      select: {
+        id: true, topic: true, createdAt: true, endedAt: true, status: true, attendanceCollectionOpen: true,
+        attendees: { orderBy: { createdAt: 'asc' }, select: { id: true, name: true, cpf: true } },
+        attachments: { orderBy: { order: 'asc' }, select: { id: true, fileName: true } }
+      }
+    });
+    if (current && current.status === 'ENDED' && !current.attendanceCollectionOpen) {
+      await tx.meeting.update({ where: { id: meetingId }, data: { documentHash: computeDocumentHash(current, current.endedAt || new Date()) } });
+    }
+
+    if (logReady) {
+      await tx.meetingEditLog.create({ data: { meetingId, userId: user.id, userName: user.name || 'Usuário', changes: changes as any } });
+    }
+    return { changes };
+  }, { timeout: 30000 });
+
+  if (!result) return fail('Lista não encontrada.', 404);
+  if (result.changes.length) {
+    logSecurityEvent('ADMIN_ACTION', { userId: user.id, reason: `ATTENDANCE_LIST_EDITED: ${meetingId} (${result.changes.map(c => c.field).join(',')})` });
+  }
+  return NextResponse.json({
+    success: true,
+    changed: result.changes.length,
+    message: result.changes.length ? `Lista atualizada (${result.changes.length} ${result.changes.length === 1 ? 'alteração' : 'alterações'}). As assinaturas foram mantidas.` : 'Nada mudou.'
+  }, { headers: noStore });
+}
