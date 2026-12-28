@@ -11,9 +11,11 @@ const STATEMENTS = [
     "userId" TEXT,
     "userName" TEXT NOT NULL,
     "changes" JSONB NOT NULL,
+    "snapshot" JSONB,
     "createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
     CONSTRAINT "MeetingEditLog_pkey" PRIMARY KEY ("id")
   )`,
+  `ALTER TABLE "MeetingEditLog" ADD COLUMN IF NOT EXISTS "snapshot" JSONB`,
   `CREATE INDEX IF NOT EXISTS "MeetingEditLog_meetingId_createdAt_idx" ON "MeetingEditLog"("meetingId", "createdAt")`,
   `DO $$ BEGIN
   IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'MeetingEditLog_meetingId_fkey') THEN
@@ -51,5 +53,16 @@ export const EDITABLE_FIELDS = {
   endedAt: 'Encerramento'
 } as const;
 export type EditableField = keyof typeof EDITABLE_FIELDS;
+
+/**
+ * Cópia da lista como estava antes de uma edição (a 1ª é a original). As assinaturas
+ * não entram: são as mesmas da lista e não mudam com o editor.
+ */
+export type ListSnapshot = {
+  topic: string; farm: string; classification: string | null; instructorName: string | null;
+  objective: string | null; programmaticContent: string | null;
+  createdAt: string; endedAt: string | null; documentHash: string | null;
+  attachments: { fileName: string; displayName: string | null; description: string | null; mimeType: string; fileSize: number; fileData: string; pageCount: number | null; order: number }[];
+};
 
 export type FieldChange = { field: EditableField | 'attachments'; label: string; before: string | null; after: string | null };
