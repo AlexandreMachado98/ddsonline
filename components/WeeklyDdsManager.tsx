@@ -3,7 +3,7 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   CalendarDays, Check, ChevronDown, ChevronRight, ClipboardCheck, Copy, Download, Eraser, ExternalLink, Link2, Loader2, Lock, Pencil,
-  FileDown, Image as ImageIcon, Plus, Power, QrCode, RefreshCw, RotateCcw, Table2, Trash2, Users, X, AlertTriangle, ArrowLeftRight, ShieldCheck } from 'lucide-react';
+  FileDown, Image as ImageIcon, Plus, Power, QrCode, RefreshCw, RotateCcw, Table2, Trash2, Users, X, AlertTriangle, ArrowLeftRight, ShieldCheck, Repeat } from 'lucide-react';
 import { QRCodeCanvas } from 'qrcode.react';
 import AttachmentManager, { type DdsAttachment } from '@/components/AttachmentManager';
 import {
@@ -35,7 +35,12 @@ type ThemeDraft = {
   attachments?: DdsAttachment[] | null; attachmentsDirty?: boolean; copyFromThemeId?: string; attachmentCount?: number;
 };
 type PendingUpload = { order: number; attachments: DdsAttachment[] };
-type WeekDraft = { mode: 'create' | 'edit'; scheduleId: string; weekId?: string; date: string; time: string; startLocked: boolean; themes: ThemeDraft[] };
+type WeekDraft = {
+  mode: 'create' | 'edit'; scheduleId: string; weekId?: string; date: string; time: string; startLocked: boolean; themes: ThemeDraft[];
+  /** "Repetir esta semana": semana de origem (texto) e se o destino pode ser outra programação. */
+  repeatFrom?: string;
+};
+type ScheduleOption = { id: string; name: string; farm: string; latestEnd: string | null };
 
 const API = '/api/dds-semanal';
 const WEEKDAYS = ['Domingo', 'Segunda', 'Terça', 'Quarta', 'Quinta', 'Sexta', 'Sábado'];
@@ -134,6 +139,11 @@ export default function WeeklyDdsManager() {
   }, [load]);
 
   const flash = (msg: string) => { setNotice(msg); setTimeout(() => setNotice(''), 3500); };
+  // Destinos possíveis de "Repetir esta semana" (com o fim da última semana de cada um).
+  const scheduleOptions = useMemo<ScheduleOption[]>(() => schedules.map(s => ({
+    id: s.id, name: s.name, farm: s.farm,
+    latestEnd: s.weeks.reduce<string | null>((max, w) => (!max || +new Date(w.endsAt) > +new Date(max) ? w.endsAt : max), null)
+  })), [schedules]);
 
   return (
     <div className="space-y-5">
@@ -163,7 +173,7 @@ export default function WeeklyDdsManager() {
           </div>
         ) : (
           <div className="space-y-5">
-            {schedules.map(s => <ScheduleCard key={s.id} schedule={s} reload={() => load(true)} onError={setError} flash={flash}/>)}
+            {schedules.map(s => <ScheduleCard key={s.id} schedule={s} reload={() => load(true)} onError={setError} flash={flash} allSchedules={scheduleOptions}/>)}
           </div>
         )}
     </div>
@@ -215,7 +225,7 @@ function NewScheduleForm({ onCancel, onCreated, onError }: { onCancel: () => voi
   );
 }
 
-function ScheduleCard({ schedule, reload, onError, flash }: { schedule: Schedule; reload: () => Promise<void>; onError: (m: string) => void; flash: (m: string) => void }) {
+function ScheduleCard({ schedule, reload, onError, flash, allSchedules }: { schedule: Schedule; reload: () => Promise<void>; onError: (m: string) => void; flash: (m: string) => void; allSchedules: ScheduleOption[] }) {
   const weeksAsc = useMemo(() => [...schedule.weeks].sort((a, b) => +new Date(a.startsAt) - +new Date(b.startsAt)), [schedule.weeks]);
   const defaultIndex = pickVisibleWeekIndex(weeksAsc, new Date());
   const [selectedWeekId, setSelectedWeekId] = useState<string | null>(null);
@@ -241,11 +251,11 @@ function ScheduleCard({ schedule, reload, onError, flash }: { schedule: Schedule
     catch { window.prompt('Copie o link:', link); }
   };
 
-  const openCreate = (source?: Week) => {
-    // O formulário trabalha em minutos: arredonda para cima para não sobrepor a semana anterior.
-    const start = latestEnd && latestEnd > new Date() ? new Date(Math.ceil(latestEnd.getTime() / 60000) * 60000) : nextMondayAt6();
+  const openCreate = (source?: Week, repeat = false) => {
+    const start = defaultWeekStart(latestEnd);
     setDraft({
       mode: 'create', scheduleId: schedule.id, date: toDateInput(start), time: toTimeInput(start), startLocked: false,
+      ...(repeat && source ? { repeatFrom: fmtRange(source.startsAt, source.endsAt) } : {}),
       themes: Array.from({ length: THEMES_PER_WEEK }, (_, i) => {
         const t = source?.themes[i];
         return {
@@ -333,7 +343,7 @@ function ScheduleCard({ schedule, reload, onError, flash }: { schedule: Schedule
       )}
 
       {draft ? (
-        <WeekForm draft={draft} setDraft={setDraft} busy={busy} onError={onError} onCancel={() => setDraft(null)} onSave={async (payload, uploads) => {
+        <WeekForm draft={draft} setDraft={setDraft} busy={busy} onError={onError} onCancel={() => setDraft(null)} schedules={allSchedules} onSave={async (payload, uploads) => {
           const ok = await run(async () => {
             const res = await callApi(draft.mode === 'create' ? 'POST' : 'PATCH', payload);
             // Imagens dos temas novos vão em requisições separadas (uma por tema) para não estourar o limite de envio.
@@ -346,13 +356,16 @@ function ScheduleCard({ schedule, reload, onError, flash }: { schedule: Schedule
                 throw new Error(`A semana foi salva, mas as imagens do tema ${upload.order + 1} não foram enviadas (${e.message}). Adicione-as pelo botão Imagens do tema.`);
               }
             }
-          }, draft.mode === 'create' ? 'Semana cadastrada.' : 'Semana atualizada.');
+          }, draft.mode === 'create'
+            ? (draft.scheduleId !== schedule.id ? `Semana cadastrada em ${allSchedules.find(o => o.id === draft.scheduleId)?.name || 'outra programação'}.` : 'Semana cadastrada.')
+            : 'Semana atualizada.');
           if (ok) setDraft(null);
         }}/>
       ) : week ? (
         <WeekTable week={week} busy={busy} run={run} onError={onError} reload={reload}
           onEdit={() => openEdit(week)}
           onNext={() => openCreate(weeksAsc[weeksAsc.length - 1])}
+          onRepeat={() => openCreate(week, true)}
           onDelete={() => { if (window.confirm('Excluir esta semana? Ela ainda não começou, então nenhum registro será perdido.')) run(() => callApi('DELETE', { weekId: week.id }), 'Semana excluída.').then(() => setSelectedWeekId(null)); }}
         />
       ) : (
@@ -370,9 +383,9 @@ const actionBtn = 'h-8 rounded-lg border text-xs font-bold inline-flex items-cen
 const iconBtn = `${actionBtn} w-8 shrink-0`;
 const iconSlot = 'h-8 w-8 shrink-0';
 
-function WeekTable({ week, busy, run, onEdit, onNext, onDelete, onError, reload }: {
+function WeekTable({ week, busy, run, onEdit, onNext, onRepeat, onDelete, onError, reload }: {
   week: Week; busy: boolean; run: (fn: () => Promise<unknown>, ok?: string) => Promise<boolean>;
-  onEdit: () => void; onNext: () => void; onDelete: () => void; onError: (m: string) => void; reload: () => Promise<void>;
+  onEdit: () => void; onNext: () => void; onRepeat: () => void; onDelete: () => void; onError: (m: string) => void; reload: () => Promise<void>;
 }) {
   const [reopenId, setReopenId] = useState<string | null>(null);
   const [swapId, setSwapId] = useState<string | null>(null);
@@ -400,6 +413,7 @@ function WeekTable({ week, busy, run, onEdit, onNext, onDelete, onError, reload 
         <div className="flex flex-wrap gap-2">
           {!notStarted && <button type="button" onClick={() => setShowSummary(v => !v)} className={`rounded-lg border px-3 py-1.5 text-xs font-bold inline-flex items-center gap-1.5 ${showSummary ? 'border-emerald-300 bg-emerald-50 text-emerald-800' : 'border-slate-200 text-slate-700'}`}><Table2 size={13}/> Resumo da semana</button>}
           {!allClosed && <button type="button" onClick={onEdit} className="rounded-lg border border-slate-200 px-3 py-1.5 text-xs font-bold text-slate-700 inline-flex items-center gap-1.5"><Pencil size={13}/> Editar semana</button>}
+          <button type="button" onClick={onRepeat} title="Cria uma nova semana com os mesmos temas, conteúdos, questionários e imagens desta semana" className="rounded-lg border border-violet-300 bg-violet-50 px-3 py-1.5 text-xs font-extrabold text-violet-800 inline-flex items-center gap-1.5"><Repeat size={13}/> Repetir esta semana</button>
           <button type="button" onClick={onNext} className="rounded-lg border border-emerald-300 bg-emerald-50 px-3 py-1.5 text-xs font-extrabold text-emerald-800 inline-flex items-center gap-1.5"><Plus size={13}/> Montar próxima semana</button>
           {notStarted && <button type="button" disabled={busy} onClick={onDelete} className="rounded-lg border border-red-200 px-3 py-1.5 text-xs font-bold text-red-600 inline-flex items-center gap-1.5"><Trash2 size={13}/> Excluir semana</button>}
         </div>
@@ -508,8 +522,14 @@ function WeekTable({ week, busy, run, onEdit, onNext, onDelete, onError, reload 
   );
 }
 
-function WeekForm({ draft, setDraft, busy, onCancel, onSave, onError }: {
-  draft: WeekDraft; setDraft: React.Dispatch<React.SetStateAction<WeekDraft | null>>; busy: boolean;
+/** Início sugerido para uma nova semana: logo após a última semana (se ainda não acabou) ou a próxima segunda às 6 h. */
+function defaultWeekStart(latestEnd: Date | null) {
+  // O formulário trabalha em minutos: arredonda para cima para não sobrepor a semana anterior.
+  return latestEnd && latestEnd > new Date() ? new Date(Math.ceil(latestEnd.getTime() / 60000) * 60000) : nextMondayAt6();
+}
+
+function WeekForm({ draft, setDraft, busy, onCancel, onSave, onError, schedules = [] }: {
+  draft: WeekDraft; setDraft: React.Dispatch<React.SetStateAction<WeekDraft | null>>; busy: boolean; schedules?: ScheduleOption[];
   onCancel: () => void; onSave: (payload: unknown, uploads: PendingUpload[]) => Promise<void>; onError: (m: string) => void;
 }) {
   const [expanded, setExpanded] = useState<number | null>(null);
@@ -575,11 +595,23 @@ function WeekForm({ draft, setDraft, busy, onCancel, onSave, onError }: {
     <form onSubmit={submit} className="p-4 sm:p-5 space-y-4 bg-slate-50/70">
       <div className="flex flex-wrap items-end justify-between gap-3">
         <div>
-          <h4 className="font-black text-slate-900">{draft.mode === 'create' ? 'Montar semana' : 'Editar semana'}</h4>
+          <h4 className="font-black text-slate-900">{draft.mode === 'edit' ? 'Editar semana' : draft.repeatFrom ? 'Repetir semana' : 'Montar semana'}</h4>
+          {draft.repeatFrom && <p className="mt-0.5 mb-1 inline-flex items-center gap-1.5 rounded-lg border border-violet-200 bg-violet-50 px-2 py-1 text-xs font-bold text-violet-800"><Repeat size={12}/> Mesmos temas, conteúdos, questionários e imagens da semana {draft.repeatFrom}. Revise e escolha o início.</p>}
           <p className="text-xs text-slate-500">Cada tema abre quando o anterior encerra. Duração mínima de {MIN_DURATION_HOURS} h. O questionário escolhido é publicado junto com o tema e aparece para quem assinar. Em <b>Conteúdo</b> você adiciona as imagens do tema.</p>
         </div>
         <div className="flex flex-wrap items-end gap-3">
           <button type="button" onClick={clearFields} disabled={busy || !editable.length} title="Apagar o que foi preenchido nos temas" className="rounded-lg border border-red-200 bg-white px-3 py-2 text-xs font-bold text-red-600 hover:bg-red-50 inline-flex items-center gap-1.5 disabled:opacity-50"><Eraser size={14}/> Limpar campos</button>
+          {draft.repeatFrom && schedules.length > 1 && (
+            <label className="text-xs font-bold text-slate-700">Programação de destino
+              <select id="wf-dest" value={draft.scheduleId} onChange={e => {
+                const dest = schedules.find(o => o.id === e.target.value);
+                const start = defaultWeekStart(dest?.latestEnd ? new Date(dest.latestEnd) : null);
+                setDraft(d => d ? { ...d, scheduleId: e.target.value, date: toDateInput(start), time: toTimeInput(start) } : d);
+              }} className={`mt-1 ${inputCls} min-w-[200px]`}>
+                {schedules.map(o => <option key={o.id} value={o.id}>{o.name} · {o.farm}</option>)}
+              </select>
+            </label>
+          )}
           <label className="text-xs font-bold text-slate-700">Início do 1º tema
             <input id="wf-date" type="date" required disabled={draft.startLocked} value={draft.date} onChange={e => setDraft(d => d ? { ...d, date: e.target.value } : d)} className={`mt-1 ${inputCls}`}/>
           </label>

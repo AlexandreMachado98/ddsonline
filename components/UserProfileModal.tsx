@@ -6,6 +6,7 @@ import {
   Loader2, AlertTriangle, Lock, User, 
   Mail, Building2, Briefcase, Sparkles
 } from 'lucide-react';
+import ResponsibleSignatureSettings from '@/components/ResponsibleSignatureSettings';
 
 interface UserProfileModalProps {
   user: {
@@ -518,6 +519,8 @@ export default function UserProfileModal({
               </div>
             </div>
           </div>
+
+          <ResponsibleSignatureSettings />
 
           {/* Botões de Ação */}
           <div className="pt-3 flex items-center gap-3 border-t border-slate-800">

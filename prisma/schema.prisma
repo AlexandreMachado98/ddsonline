@@ -59,6 +59,7 @@ model User {
   organizedCompetitions Competition[]
   ddsSchedules          DdsSchedule[]
   ddsNotices            DdsNotice[]
+  signature             UserSignature?
 
   // Relações do Módulo de Planos de Ação
   createdActionPlans          ActionPlan[]                  @relation("ActionPlanCreator")
@@ -704,6 +705,16 @@ model DdsNotice {
 
 // Assinatura de comunicado copiada da assinatura de um tema do DDS Semanal, depois de o
 // colaborador confirmar "Li e estou ciente" na janela obrigatória antes do tema.
+// Assinatura do responsável guardada no perfil: sai automaticamente na declaração da
+// lista de presença em PDF quando "assinar automaticamente" está ligado.
+model UserSignature {
+  userId    String   @id
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  image     String
+  autoSign  Boolean  @default(true)
+  updatedAt DateTime @default(now())
+}
+
 model DdsNoticeAcknowledgment {
   attendanceId   String     @id
   attendance     Attendance @relation(fields: [attendanceId], references: [id], onDelete: Cascade)

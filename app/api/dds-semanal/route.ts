@@ -328,14 +328,17 @@ export async function POST(req: Request) {
         },
         include: { themes: { orderBy: { order: 'asc' }, select: { id: true, order: true } } }
       });
-      // "Montar próxima semana": copia as imagens dos temas de origem (da mesma programação).
+      // "Montar próxima semana" / "Repetir esta semana": copia as imagens dos temas de origem
+      // (da mesma programação ou de outra que este usuário também administra).
       const copyFrom = (Array.isArray(body.themes) ? body.themes : []).map((t: any) => typeof t?.copyAttachmentsFromThemeId === 'string' ? t.copyAttachmentsFromThemeId : null);
       const sourceIds = [...new Set(copyFrom.filter(Boolean) as string[])];
       if (sourceIds.length) {
-        const sources = await prisma.ddsScheduleThemeAttachment.findMany({
-          where: { themeId: { in: sourceIds }, theme: { week: { scheduleId: schedule.id } } },
-          orderBy: { order: 'asc' }
+        const rows = await prisma.ddsScheduleThemeAttachment.findMany({
+          where: { themeId: { in: sourceIds } },
+          orderBy: { order: 'asc' },
+          include: { theme: { select: { week: { select: { schedule: { select: { organizerId: true, companyId: true } } } } } } }
         });
+        const sources = rows.filter(a => canManage(user, a.theme.week.schedule));
         const data = week.themes.flatMap(t => sources.filter(a => a.themeId === copyFrom[t.order]).map(a => ({
           themeId: t.id, fileName: a.fileName, displayName: a.displayName, description: a.description,
           mimeType: a.mimeType, fileSize: a.fileSize, fileData: a.fileData, pageCount: a.pageCount, order: a.order
