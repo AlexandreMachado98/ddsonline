@@ -895,7 +895,7 @@ export async function downloadThemeAttendancePdf(meetingId: string) {
     id: m.id, topic: m.topic, farm: m.farm, type: m.type, classification: m.classification,
     instructorName: m.instructorName, endedAt: m.endedAt, organizer: m.organizer,
     objective: m.objective, programmaticContent: m.programmaticContent, groupPhoto: m.groupPhoto,
-    createdAt: m.createdAt, attendees: m.attendees, attachments: m.attachments || [], documentHash: m.documentHash, feedbackSummary: m.feedbackSummary
+    createdAt: m.createdAt, attendees: m.attendees, attachments: m.attachments || [], documentHash: m.documentHash, rectification: m.rectification, feedbackSummary: m.feedbackSummary
   });
 }
 

@@ -1,7 +1,9 @@
 // app/api/reuniao/editor/route.ts
-// Editor de listas de presença (Configurações → Editor de listas).
+// Retificação de listas de presença (Configurações → Retificar lista).
 // Muda tema, local, classificação, instrutor, datas, objetivo, conteúdo e anexos de uma
-// lista que já tem assinaturas, sem tocar nas assinaturas. Cada edição fica no histórico
+// lista fechada. As assinaturas antigas valem só para a versão em que foram feitas: na
+// versão nova cada participante fica pendente até confirmar (/retificacao/<token>).
+// Exige motivo. Cada retificação fica no histórico
 // (MeetingEditLog) e, com a lista fechada, o código de integridade da ata é recalculado.
 //
 // GET ?q=&page=   → listas com assinaturas que o usuário pode editar
@@ -9,13 +11,16 @@
 // GET ?id=&version=<histórico> → cópia da lista como estava antes daquela edição
 //                                (a do 1º registro é a original, guardada intacta)
 // PUT { meetingId, topic, farm, classification, instructorName, objective,
-//       programmaticContent, createdAt, endedAt, attachments? }
+//       programmaticContent, createdAt, endedAt, reason, attachments? }
+import { randomBytes } from 'node:crypto';
 import { NextResponse } from 'next/server';
 import { Prisma } from '@prisma/client';
 import prisma from '@/lib/prisma';
 import { getAuthenticatedUser, logSecurityEvent } from '@/lib/auth';
 import { validateAttachment } from '@/lib/fileValidation';
 import { computeDocumentHash } from '@/lib/ddsScheduleSync';
+import { applyRectification, resolveVersion, MIN_REASON, MAX_REASON } from '@/lib/rectification';
+import { loadRectifications } from '@/lib/rectificationServer';
 import { EDITABLE_FIELDS, ensureMeetingEditLogTable, type EditableField, type FieldChange, type ListSnapshot } from '@/lib/meetingEditLog';
 
 export const dynamic = 'force-dynamic';
@@ -23,6 +28,7 @@ const noStore = { 'Cache-Control': 'no-store, max-age=0' };
 const fail = (error: string, status: number) => NextResponse.json({ success: false, error }, { status, headers: noStore });
 
 const PAGE_SIZE = 25;
+const LIST_OPEN = 'Encerre a coleta de assinaturas antes de retificar esta lista.';
 const CLASSIFICATIONS = ['DDS', 'Treinamento', 'Campanha', 'Comunicado'];
 
 type User = NonNullable<Awaited<ReturnType<typeof getAuthenticatedUser>>>;
@@ -31,6 +37,7 @@ const ownerWhere = (user: User) => (user.role === 'SUPER_ADMIN' ? {} : { organiz
 const canEdit = (user: User, meeting: { organizerId: string | null }) => user.role === 'SUPER_ADMIN' || meeting.organizerId === user.id;
 
 const cleanText = (v: unknown, max: number) => (typeof v === 'string' ? v.replace(/\r\n/g, '\n').trim().slice(0, max) : '');
+const newToken = () => randomBytes(24).toString('base64url');
 const asIso = (d: Date | null | undefined) => (d ? d.toISOString() : null);
 
 export async function GET(req: Request) {
@@ -87,26 +94,49 @@ export async function GET(req: Request) {
     if (!(await ensureMeetingEditLogTable())) return fail('Histórico indisponível agora. Tente de novo.', 503);
     const entry = await prisma.meetingEditLog.findFirst({ where: { id: version, meetingId: id }, select: { snapshot: true, createdAt: true } });
     if (!entry?.snapshot) return fail('Versão não encontrada.', 404);
-    return NextResponse.json({ success: true, snapshot: entry.snapshot, savedAt: entry.createdAt }, { headers: noStore });
+    // Cada versão sai só com as assinaturas feitas para ela.
+    const [attendees, history] = await Promise.all([
+      prisma.attendance.findMany({ where: { meetingId: id }, orderBy: { createdAt: 'asc' } }),
+      loadRectifications(id)
+    ]);
+    const resolved = resolveVersion(version, attendees.map(({ quizProofHash: _p, ...a }) => a), history.edits, history.confirmations);
+    if (!resolved) return fail('Versão não encontrada.', 404);
+    return NextResponse.json({
+      success: true, snapshot: entry.snapshot, savedAt: entry.createdAt, attendees: resolved.attendees,
+      rectification: resolved.rectification ? { ...resolved.rectification, originalHash: history.originalHash } : null
+    }, { headers: noStore });
   }
 
   let history: any[] = [];
+  let attendees: any[] = meeting.attendees;
+  let rectification: any = null;
   if (await ensureMeetingEditLogTable()) {
     history = await prisma.meetingEditLog.findMany({
       where: { meetingId: id }, orderBy: { createdAt: 'desc' }, take: 30,
       // A cópia (com os anexos) só é lida quando alguém pede o PDF daquela versão.
-      select: { id: true, userName: true, changes: true, createdAt: true }
+      select: { id: true, userName: true, reason: true, changes: true, createdAt: true }
     });
     // Registros com cópia guardada (os de antes desta função não têm).
     const withCopy = new Set((await prisma.meetingEditLog.findMany({
       where: { meetingId: id, NOT: { snapshot: { equals: Prisma.AnyNull } } }, select: { id: true }
     })).map(r => r.id));
     history = history.map(h => ({ ...h, hasSnapshot: withCopy.has(h.id) }));
+
+    if (history.length) {
+      const loaded = await loadRectifications(id);
+      const resolved = applyRectification(meeting.attendees, loaded.edits, loaded.confirmations);
+      attendees = resolved.attendees.map(({ id: aid, name, cpf, createdAt, signatureStatus, confirmedAt }: any) => ({ id: aid, name, cpf, createdAt, signatureStatus, confirmedAt }));
+      // Edições antigas não têm link de confirmação: cria na primeira consulta.
+      const latestId = loaded.edits[loaded.edits.length - 1].id;
+      await prisma.meetingEditLog.updateMany({ where: { id: latestId, confirmToken: null }, data: { confirmToken: newToken() } });
+      const latest = await prisma.meetingEditLog.findUnique({ where: { id: latestId }, select: { confirmToken: true } });
+      rectification = { ...resolved.rectification, confirmToken: latest?.confirmToken || null };
+    }
   }
   const { weeklyTheme, weeklyNotice, organizerId: _o, ...rest } = meeting;
   return NextResponse.json({
     success: true,
-    meeting: { ...rest, origin: weeklyTheme ? 'weekly' : weeklyNotice ? 'notice' : 'room' },
+    meeting: { ...rest, attendees, rectification, origin: weeklyTheme ? 'weekly' : weeklyNotice ? 'notice' : 'room' },
     history
   }, { headers: noStore });
 }
@@ -118,14 +148,19 @@ export async function PUT(req: Request) {
   const meetingId = typeof body.meetingId === 'string' ? body.meetingId : '';
   if (!meetingId) return fail('Informe a lista que deseja editar.', 400);
 
-  const existing = await prisma.meeting.findUnique({ where: { id: meetingId }, select: { organizerId: true, status: true } });
+  const existing = await prisma.meeting.findUnique({ where: { id: meetingId }, select: { organizerId: true, status: true, attendanceCollectionOpen: true } });
   if (!existing) return fail('Lista não encontrada.', 404);
   if (!canEdit(user, existing)) {
     logSecurityEvent('FORBIDDEN_ACCESS', { userId: user.id, path: `PUT /api/reuniao/editor (${meetingId})`, reason: 'IDOR_ATTEMPT_ON_LIST_EDITOR' });
     return fail('Você não tem permissão para editar esta lista.', 403);
   }
 
+  // Com a lista aberta ainda dá para assinar por cima; retificação é para lista fechada.
+  if (existing.status !== 'ENDED' || existing.attendanceCollectionOpen) return fail(LIST_OPEN, 409);
+
   // ---- Validação dos campos ----
+  const reason = cleanText(body.reason, MAX_REASON);
+  if (reason.length < MIN_REASON) return fail(`Informe o motivo da retificação (mínimo ${MIN_REASON} caracteres).`, 400);
   const topic = cleanText(body.topic, 200);
   if (topic.length < 2) return fail('Informe o tema (mínimo 2 caracteres).', 400);
   const farm = cleanText(body.farm, 150);
@@ -182,11 +217,12 @@ export async function PUT(req: Request) {
       where: { id: meetingId },
       select: {
         topic: true, farm: true, classification: true, instructorName: true, objective: true, programmaticContent: true,
-        createdAt: true, endedAt: true, status: true, documentHash: true,
+        createdAt: true, endedAt: true, status: true, attendanceCollectionOpen: true, documentHash: true,
         attachments: { orderBy: { order: 'asc' }, select: { id: true, displayName: true, fileName: true, description: true, mimeType: true, fileSize: true, fileData: true, pageCount: true, order: true } }
       }
     });
     if (!before) return null;
+    if (before.status !== 'ENDED' || before.attendanceCollectionOpen) return { open: true as const, changes: [] as FieldChange[] };
     // Cópia intacta da lista como está agora, guardada junto com o registro desta edição.
     const snapshot: ListSnapshot = {
       topic: before.topic, farm: before.farm, classification: before.classification, instructorName: before.instructorName,
@@ -244,17 +280,18 @@ export async function PUT(req: Request) {
       await tx.meeting.update({ where: { id: meetingId }, data: { documentHash: computeDocumentHash(current, current.endedAt || new Date()) } });
     }
 
-    await tx.meetingEditLog.create({ data: { meetingId, userId: user.id, userName: user.name || 'Usuário', changes: changes as any, snapshot: snapshot as any } });
+    await tx.meetingEditLog.create({ data: { meetingId, userId: user.id, userName: user.name || 'Usuário', reason, confirmToken: newToken(), changes: changes as any, snapshot: snapshot as any } });
     return { changes };
   }, { timeout: 30000 });
 
   if (!result) return fail('Lista não encontrada.', 404);
+  if ('open' in result) return fail(LIST_OPEN, 409);
   if (result.changes.length) {
-    logSecurityEvent('ADMIN_ACTION', { userId: user.id, reason: `ATTENDANCE_LIST_EDITED: ${meetingId} (${result.changes.map(c => c.field).join(',')})` });
+    logSecurityEvent('ADMIN_ACTION', { userId: user.id, reason: `ATTENDANCE_LIST_RECTIFIED: ${meetingId} (${result.changes.map(c => c.field).join(',')})` });
   }
   return NextResponse.json({
     success: true,
     changed: result.changes.length,
-    message: result.changes.length ? `Lista atualizada (${result.changes.length} ${result.changes.length === 1 ? 'alteração' : 'alterações'}). As assinaturas foram mantidas.` : 'Nada mudou.'
+    message: result.changes.length ? 'Lista retificada. Envie o link para os participantes confirmarem a nova versão.' : 'Nada mudou.'
   }, { headers: noStore });
 }

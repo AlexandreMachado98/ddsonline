@@ -4,6 +4,7 @@
 
 import prisma from '@/lib/prisma';
 import { logSecurityEvent } from '@/lib/auth';
+import { ensureMeetingEditLogTable } from '@/lib/meetingEditLog';
 
 // Tempo padrão de retenção de dados operacionais após encerramento do DDS (em horas)
 export const DDS_RETENTION_HOURS = Number(process.env.DDS_RETENTION_HOURS) || 48;
@@ -91,6 +92,7 @@ export async function purgeExpiredOperationalData(options: PurgeOptions = {}): P
     const meetingIds = eligibleMeetings.map(m => m.id);
 
     // 2. Executa a limpeza operacional atômica
+    if (!(await ensureMeetingEditLogTable())) throw new Error('Tabela de retificações indisponível');
     await prisma.$transaction([
       // Limpa dados de arquivos mantendo metadados (fileName, size, mimeType)
       prisma.meetingAttachment.updateMany({
@@ -101,6 +103,11 @@ export async function purgeExpiredOperationalData(options: PurgeOptions = {}): P
       prisma.attendance.updateMany({
         where: { meetingId: { in: meetingIds } },
         data: { selfie: '', signature: '', exitSignature: null }
+      }),
+      // Assinaturas das retificações: fica o registro de quem confirmou e quando
+      prisma.meetingReconfirmation.updateMany({
+        where: { attendance: { meetingId: { in: meetingIds } } },
+        data: { signature: '' }
       }),
       // Limpa foto coletiva
       prisma.meeting.updateMany({
@@ -157,6 +164,7 @@ export async function purgeMeetingOperationalDataImmediate(meetingId: string, or
       return false;
     }
 
+    if (!(await ensureMeetingEditLogTable())) throw new Error('Tabela de retificações indisponível');
     await prisma.$transaction([
       prisma.meetingAttachment.updateMany({
         where: { meetingId },
@@ -165,6 +173,10 @@ export async function purgeMeetingOperationalDataImmediate(meetingId: string, or
       prisma.attendance.updateMany({
         where: { meetingId },
         data: { selfie: '', signature: '', exitSignature: null }
+      }),
+      prisma.meetingReconfirmation.updateMany({
+        where: { attendance: { meetingId } },
+        data: { signature: '' }
       }),
       prisma.meeting.update({
         where: { id: meetingId },
