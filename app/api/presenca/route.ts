@@ -13,6 +13,64 @@ import { findPreviousDds, surveyQuestions, surveyScope, type PreviousDds } from 
 
 export const dynamic = 'force-dynamic';
 
+/**
+ * Comunicados que o colaborador confirmou ter lido ("Li e estou ciente") na janela
+ * obrigatória antes do tema do DDS Semanal: a assinatura do tema é copiada para a lista
+ * de cada um. Só vale para comunicados abertos do mesmo cronograma do tema, e nunca
+ * substitui uma assinatura que a pessoa já tenha feito no comunicado.
+ */
+async function replicateToAcknowledgedNotices(
+  raw: unknown,
+  themeMeetingId: string,
+  companyId: string | null,
+  person: { name: string; cpf: string; registration: string | null; selfie: string; signature: string }
+): Promise<string[]> {
+  if (!Array.isArray(raw)) return [];
+  const ids = Array.from(new Set(raw.filter((v): v is string => typeof v === 'string' && v.length > 0 && v.length <= 64 && v !== themeMeetingId))).slice(0, 10);
+  if (!ids.length) return [];
+  await ensureDdsScheduleTables();
+  const theme = await prisma.ddsScheduleTheme.findFirst({ where: { meetingId: themeMeetingId }, select: { week: { select: { scheduleId: true } } } });
+  if (!theme) return [];
+  const notices = await prisma.ddsNotice.findMany({
+    where: { meetingId: { in: ids }, schedules: { some: { scheduleId: theme.week.scheduleId } } },
+    select: { meetingId: true }
+  });
+  const samePerson = [
+    ...(person.registration ? [{ registration: person.registration }] : []),
+    { name: { equals: person.name, mode: 'insensitive' as const }, cpf: { equals: person.cpf, mode: 'insensitive' as const } }
+  ];
+  const done: string[] = [];
+  for (const { meetingId } of notices) {
+    if (!meetingId) continue;
+    try {
+      const target = await prisma.meeting.findUnique({ where: { id: meetingId } });
+      if (!target || (target.status !== 'LIVE' && !target.attendanceCollectionOpen)) continue;
+      if (target.inviteExpiresAt && new Date() > new Date(target.inviteExpiresAt)) continue;
+      const selfie = person.selfie && await meetingRequiresSelfie(target.id, companyId) ? person.selfie : '';
+      const ok = await prisma.$transaction(async tx => {
+        await tx.$queryRawUnsafe('SELECT 1 AS lock_acquired FROM pg_advisory_xact_lock(hashtext($1))', target.id);
+        const current = await tx.meeting.findUnique({ where: { id: target.id }, select: { status: true, attendanceCollectionOpen: true } });
+        if (!current || (current.status !== 'LIVE' && !current.attendanceCollectionOpen)) return false;
+        if (await tx.attendance.findFirst({ where: { meetingId: target.id, OR: samePerson }, select: { id: true } })) return true;
+        await tx.attendance.create({
+          data: {
+            name: person.name, cpf: person.cpf, registration: person.registration,
+            selfie, signature: person.signature,
+            quizProofHash: createHash('sha256').update(randomBytes(32).toString('hex')).digest('hex'),
+            meetingId: target.id
+          }
+        });
+        return true;
+      });
+      if (ok) done.push(target.id);
+    } catch (error) {
+      const code = error && typeof error === 'object' && 'code' in error ? String(error.code) : 'UNKNOWN';
+      console.error('[attendance:notice-replica] failure', { code });
+    }
+  }
+  return done;
+}
+
 export async function POST(req: Request) {
   try {
     const body = await req.json().catch(() => ({}));
@@ -206,9 +264,16 @@ export async function POST(req: Request) {
       }, { status: duplicate ? 409 : 403 });
     }
 
+    // Comunicados confirmados na janela obrigatória: a mesma assinatura vale para eles.
+    const replicatedNotices = await replicateToAcknowledgedNotices(body.acknowledgedNotices, meeting.id, companyId, {
+      name: trimmedName, cpf: trimmedCpf, registration: storedRegistration,
+      selfie: sanitizedSelfie || saved.attendance.selfie || '', signature: sanitizedSignature || saved.attendance.signature || ''
+    });
+
     const { quizProofHash: _privateProof, ...safeAttendance } = saved.attendance;
     return NextResponse.json({
       success: true, data: safeAttendance, meetingId: meeting.id,
+      ...(replicatedNotices.length ? { replicatedNotices } : {}),
       ...(saved.quizProof ? { quizProof: saved.quizProof } : {}),
       // A pesquisa agora é respondida antes de gravar; não há pesquisa depois da assinatura.
       survey: false,

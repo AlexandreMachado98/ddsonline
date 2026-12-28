@@ -13,6 +13,7 @@ import SignaturePad from '@/components/SignaturePad';
 import { markNoticeMeetingSigned, parseNoticeAlert, signedNoticeMeetings } from '@/lib/noticeSigned';
 import DdsLogo from '@/components/DdsLogo';
 import AttachmentManager from '@/components/AttachmentManager';
+import NoticeGate, { type GateNotice } from '@/components/NoticeGate';
 import OfflineSyncBadge from '@/components/OfflineSyncBadge';
 import FixationSurveyFields, { EMPTY_SURVEY_ANSWERS, surveyAnswersComplete, type SurveyAnswers } from '@/components/FixationSurveyFields';
 import { useToast } from '@/components/Toast';
@@ -262,9 +263,12 @@ function PresencialContent() {
           visitor: identityStatus === 'visitor',
           savedSelfie: requireSelfie ? savedSelfie || '' : '',
           savedSignature,
-          meetingId: meetingId || 'presencial'
+          meetingId: meetingId || 'presencial',
+          ...acknowledgedPayload
         });
         setIsOfflineSubmitted(true);
+        acknowledgedNotices.forEach(n => markNoticeMeetingSigned(n.meetingId));
+        setReplicatedTitles(acknowledgedNotices.map(n => n.title));
         setHasAdmitted(true);
         toast.info('Modo Campo Offline', 'Presença gravada com segurança no aparelho. Será enviada ao reconectar.');
       } catch (err) {
@@ -289,6 +293,7 @@ function PresencialContent() {
           savedSelfie: requireSelfie ? savedSelfie || '' : '',
           savedSignature,
           meetingId: meetingId || 'presencial',
+          ...acknowledgedPayload,
           ...(pendingSurvey ? { survey: surveyAnswers } : {})
         })
       });
@@ -308,6 +313,9 @@ function PresencialContent() {
         setSurveyResult(data.surveyResult || null);
         setPendingSurvey(null);
         setSurveyAnswers(EMPTY_SURVEY_ANSWERS);
+        const replicated: string[] = Array.isArray(data.replicatedNotices) ? data.replicatedNotices : [];
+        replicated.forEach(id => markNoticeMeetingSigned(id));
+        setReplicatedTitles(acknowledgedNotices.filter(n => replicated.includes(n.meetingId)).map(n => n.title));
         setHasAdmitted(true);
         try { 
           sessionStorage.removeItem('dds_participant_draft'); 
@@ -334,9 +342,12 @@ function PresencialContent() {
           visitor: identityStatus === 'visitor',
           savedSelfie: requireSelfie ? savedSelfie || '' : '',
           savedSignature,
-          meetingId: meetingId || 'presencial'
+          meetingId: meetingId || 'presencial',
+          ...acknowledgedPayload
         });
         setIsOfflineSubmitted(true);
+        acknowledgedNotices.forEach(n => markNoticeMeetingSigned(n.meetingId));
+        setReplicatedTitles(acknowledgedNotices.map(n => n.title));
         setHasAdmitted(true);
         try { sessionStorage.removeItem('dds_participant_draft'); } catch {}
         toast.info('Salvo no Aparelho', 'A internet oscilou. Os dados foram salvos com segurança na memória do celular.');
@@ -359,6 +370,10 @@ function PresencialContent() {
     setPendingSurvey(null);
     setSurveyAnswers(EMPTY_SURVEY_ANSWERS);
     setSurveyResult(null);
+    // Celular compartilhado: o próximo colaborador também lê e confirma os comunicados.
+    if (acknowledgedNotices.length) setNoticeGate(acknowledgedNotices);
+    setAcknowledgedNotices([]);
+    setReplicatedTitles([]);
     try { sessionStorage.removeItem('dds_participant_draft'); } catch {}
   };
 
@@ -366,6 +381,31 @@ function PresencialContent() {
   useEffect(() => {
     if (hasAdmitted && meetingId) markNoticeMeetingSigned(meetingId);
   }, [hasAdmitted, meetingId]);
+
+  // Tema do DDS Semanal aberto sem ver os comunicados do link: janela obrigatória com cada
+  // comunicado ainda não assinado neste celular. Os confirmados recebem a assinatura do tema.
+  const [noticeGate, setNoticeGate] = useState<GateNotice[] | null>(null);
+  const [acknowledgedNotices, setAcknowledgedNotices] = useState<GateNotice[]>([]);
+  const [replicatedTitles, setReplicatedTitles] = useState<string[]>([]);
+  useEffect(() => {
+    if (!weeklySlug || !queryMeetingId) return;
+    let cancelled = false;
+    fetch(`/api/dds-semanal/publico?slug=${encodeURIComponent(weeklySlug)}`, { cache: 'no-store' })
+      .then(r => r.json())
+      .then(data => {
+        if (cancelled || !data?.success) return;
+        const themes = [...(data.reopenedElsewhere || []), ...(data.week?.themes || [])];
+        if (!themes.some((t: any) => t.meetingId === queryMeetingId)) return; // é um comunicado, não um tema
+        const done = signedNoticeMeetings();
+        const pending: GateNotice[] = (data.notices || [])
+          .filter((n: any) => n.meetingId && n.meetingId !== queryMeetingId && !done.has(n.meetingId))
+          .map((n: any) => ({ id: n.id, kind: String(n.kind), title: n.title, message: n.message || '', meetingId: n.meetingId, attachmentCount: n.attachmentCount || 0 }));
+        if (pending.length) setNoticeGate(pending);
+      })
+      .catch(() => { /* sem sinal: segue sem a janela */ });
+    return () => { cancelled = true; };
+  }, [weeklySlug, queryMeetingId]);
+  const acknowledgedPayload = acknowledgedNotices.length ? { acknowledgedNotices: acknowledgedNotices.map(n => n.meetingId) } : {};
 
   // Depois de assinar pelo link do DDS Semanal: o que ainda falta assinar neste celular
   // (outros comunicados e o DDS disponível), para o colaborador não esquecer.
@@ -512,6 +552,15 @@ function PresencialContent() {
             </div>
           )}
 
+          {replicatedTitles.length > 0 && (
+            <div className="rounded-2xl border border-emerald-500/30 bg-emerald-500/10 p-4 text-left space-y-1.5">
+              <p className="text-sm font-black text-emerald-300">{isOfflineSubmitted
+                  ? (replicatedTitles.length === 1 ? 'Também vai para a lista do comunicado' : 'Também vai para a lista dos comunicados')
+                  : (replicatedTitles.length === 1 ? 'Assinatura também registrada no comunicado' : 'Assinatura também registrada nos comunicados')}</p>
+              {replicatedTitles.map(t => <p key={t} className="text-xs text-slate-200 flex items-start gap-1.5"><Check size={13} className="mt-0.5 shrink-0 text-emerald-400"/> <span className="break-words">{t}</span></p>)}
+            </div>
+          )}
+
           {stillPending && (
             <div role="status" className="rounded-2xl border-2 border-amber-400 bg-amber-400/10 p-4 text-left space-y-3 animate-[pulse_2.4s_ease-in-out_3]">
               <div>
@@ -636,8 +685,19 @@ function PresencialContent() {
         )}
       </header>
 
+      {noticeGate && (
+        <NoticeGate notices={noticeGate} backHref={weeklySlug ? `/dds/${weeklySlug}` : null}
+          onDone={ack => { setAcknowledgedNotices(ack); setNoticeGate(null); window.scrollTo({ top: 0 }); }}/>
+      )}
+
       {/* Formulário com Passos em Cards Mobile-Friendly */}
       <div className="w-full max-w-md space-y-4 pb-16 relative z-10">
+        {acknowledgedNotices.length > 0 && (
+          <div className="bg-amber-500/10 border border-amber-500/30 text-amber-100 text-xs p-3.5 rounded-2xl space-y-1">
+            <p className="font-black text-amber-300 flex items-center gap-1.5"><ShieldCheck size={15}/> Ciente {acknowledgedNotices.length === 1 ? 'do comunicado' : 'dos comunicados'}</p>
+            <p>Ao assinar este DDS, sua assinatura também vai para a lista de: <strong className="text-white">{acknowledgedNotices.map(n => n.title).join(' · ')}</strong>.</p>
+          </div>
+        )}
         
         {/* Aviso */}
         <div className="bg-slate-900/80 border border-slate-800 text-slate-300 text-xs p-3.5 rounded-2xl flex items-center gap-3 backdrop-blur-md shadow-sm">
