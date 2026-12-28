@@ -60,7 +60,10 @@ const COLUMN_STATEMENTS: string[] = [
   // 20261223000000_dds_notice_highlight (alerta piscante)
   'ALTER TABLE "DdsNotice" ADD COLUMN IF NOT EXISTS "highlight" BOOLEAN',
   // 20261224000000_dds_theme_highlight (alerta piscante nos temas)
-  'ALTER TABLE "DdsScheduleTheme" ADD COLUMN IF NOT EXISTS "highlight" BOOLEAN NOT NULL DEFAULT false'
+  'ALTER TABLE "DdsScheduleTheme" ADD COLUMN IF NOT EXISTS "highlight" BOOLEAN NOT NULL DEFAULT false',
+  // 20261228000000_dds_notice_acknowledgment (assinatura do comunicado vinda da ciência antes do tema)
+  "CREATE TABLE IF NOT EXISTS \"DdsNoticeAcknowledgment\" (\n    \"attendanceId\" TEXT NOT NULL,\n    \"themeMeetingId\" TEXT,\n    \"themeTopic\" TEXT NOT NULL,\n    \"createdAt\" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,\n    CONSTRAINT \"DdsNoticeAcknowledgment_pkey\" PRIMARY KEY (\"attendanceId\")\n)",
+  "DO $$ BEGIN\n  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'DdsNoticeAcknowledgment_attendanceId_fkey') THEN\n    ALTER TABLE \"DdsNoticeAcknowledgment\" ADD CONSTRAINT \"DdsNoticeAcknowledgment_attendanceId_fkey\" FOREIGN KEY (\"attendanceId\") REFERENCES \"Attendance\"(\"id\") ON DELETE CASCADE ON UPDATE CASCADE;\n  END IF;\nEND $$"
 ];
 
 async function apply(): Promise<boolean> {
