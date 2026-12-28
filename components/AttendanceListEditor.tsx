@@ -7,7 +7,7 @@
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  AlertTriangle, CalendarDays, Check, ChevronDown, ChevronRight, FileDown, History, Loader2,
+  AlertTriangle, Archive, CalendarDays, Check, ChevronDown, ChevronRight, FileDown, History, Loader2,
   MapPin, PenLine, RotateCcw, Search, Users, X
 } from 'lucide-react';
 import AttachmentManager, { DdsAttachment } from '@/components/AttachmentManager';
@@ -25,7 +25,7 @@ type Detail = {
   attendees: { id: string; name: string; cpf: string; createdAt: string }[];
   attachments: DdsAttachment[];
 };
-type HistoryEntry = { id: string; userName: string; createdAt: string; changes: { field: string; label: string; before: string | null; after: string | null }[] };
+type HistoryEntry = { id: string; userName: string; createdAt: string; hasSnapshot?: boolean; changes: { field: string; label: string; before: string | null; after: string | null }[] };
 type Form = {
   topic: string; farm: string; classification: string; instructorName: string;
   createdAt: string; endedAt: string; objective: string; programmaticContent: string;
@@ -56,6 +56,26 @@ const formFrom = (m: Detail): Form => ({
 });
 const attKey = (list: DdsAttachment[]) => JSON.stringify(list.map(a => [a.id || a.fileName, a.displayName || '', a.description || '']));
 
+/**
+ * PDF de uma versão guardada: assinaturas atuais (as mesmas, o editor não as altera)
+ * com o tema, o conteúdo, as datas, os anexos e o código de integridade daquela versão.
+ */
+async function downloadVersionPdf(meetingId: string, versionId: string) {
+  const [full, version] = await Promise.all([
+    api(`/api/reuniao?id=${encodeURIComponent(meetingId)}&full=true`),
+    api(`${API}?id=${encodeURIComponent(meetingId)}&version=${encodeURIComponent(versionId)}`)
+  ]);
+  const m = full.meeting; const v = version.snapshot;
+  if (!m?.attendees?.length) throw new Error('Esta lista não tem assinaturas.');
+  const { generateDdsPdf } = await import('@/lib/pdfGenerator');
+  await generateDdsPdf({
+    id: m.id, type: m.type, organizer: m.organizer, groupPhoto: m.groupPhoto, attendees: m.attendees, feedbackSummary: m.feedbackSummary,
+    topic: v.topic, farm: v.farm, classification: v.classification, instructorName: v.instructorName,
+    objective: v.objective, programmaticContent: v.programmaticContent, createdAt: v.createdAt, endedAt: v.endedAt,
+    attachments: v.attachments || [], documentHash: v.documentHash
+  });
+}
+
 async function api(url: string, init?: RequestInit) {
   const res = await fetch(url, { cache: 'no-store', ...init });
   const data = await res.json().catch(() => ({}));
@@ -81,6 +101,7 @@ export default function AttendanceListEditor() {
   const [message, setMessage] = useState<{ ok: boolean; text: string } | null>(null);
   const [showSigners, setShowSigners] = useState(false);
   const [downloading, setDownloading] = useState(false);
+  const [versionBusy, setVersionBusy] = useState<string | null>(null);
   const editorRef = useRef<HTMLDivElement>(null);
 
   const loadLists = useCallback(async (query: string, pageNo: number) => {
@@ -152,6 +173,15 @@ export default function AttendanceListEditor() {
     } catch (e: any) { setMessage({ ok: false, text: e.message || 'Não foi possível gerar o PDF.' }); }
     finally { setDownloading(false); }
   };
+
+  const downloadVersion = async (versionId: string) => {
+    if (!detail) return;
+    setVersionBusy(versionId);
+    try { await downloadVersionPdf(detail.id, versionId); }
+    catch (e: any) { setMessage({ ok: false, text: e.message || 'Não foi possível gerar o PDF desta versão.' }); }
+    finally { setVersionBusy(null); }
+  };
+  const original = history.length ? history[history.length - 1] : null;
 
   const set = (k: keyof Form) => (e: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement>) =>
     setForm(f => (f ? { ...f, [k]: e.target.value } : f));
@@ -225,10 +255,26 @@ export default function AttendanceListEditor() {
             <div className="p-4 sm:p-5 space-y-5">
               <div className="rounded-xl border border-amber-200 bg-amber-50 p-3 text-xs text-amber-900 space-y-1">
                 <p className="font-bold flex items-center gap-1.5"><AlertTriangle size={14}/> As {detail.attendees.length} assinaturas desta lista são mantidas como estão.</p>
-                <p>Você muda só os dados da apresentação. Cada alteração fica registrada no histórico desta lista, com o seu nome, a data e o valor anterior.</p>
+                <p>Você muda só os dados da apresentação. Antes de salvar, o sistema guarda uma cópia intacta da versão atual; a lista original pode ser baixada a qualquer momento. Cada alteração fica no histórico desta lista, com o seu nome, a data e o valor anterior.</p>
                 {detail.origin !== 'room' && <p>Esta lista veio do {originLabel[detail.origin]}: o cronograma continua mostrando o tema original; a lista de presença e o PDF passam a mostrar o novo.</p>}
                 {(detail.status === 'LIVE' || detail.attendanceCollectionOpen) && <p>A lista ainda está recebendo assinaturas: quem assinar depois verá os dados novos.</p>}
               </div>
+
+              {original && !original.hasSnapshot && (
+                <p className="rounded-xl border border-slate-200 bg-slate-50 p-3 text-[11px] text-slate-600">A 1ª edição desta lista ({fmtDateTime(original.createdAt)}) foi feita antes de o sistema guardar a original; a partir das próximas edições, cada versão anterior fica guardada.</p>
+              )}
+              {original?.hasSnapshot && (
+                <div className="rounded-xl border border-slate-200 bg-slate-50 p-3 flex flex-wrap items-center gap-3">
+                  <span className="shrink-0 rounded-lg bg-white border border-slate-200 p-2 text-slate-700"><Archive size={18}/></span>
+                  <div className="min-w-0 flex-1">
+                    <p className="text-sm font-black text-slate-900">Versão original guardada</p>
+                    <p className="text-[11px] text-slate-600">Como a lista estava antes da 1ª edição ({fmtDateTime(original.createdAt)}), com as mesmas assinaturas.</p>
+                  </div>
+                  <button type="button" onClick={() => downloadVersion(original.id)} disabled={versionBusy === original.id} className="rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs font-bold text-slate-800 hover:bg-slate-100 inline-flex items-center gap-1.5 disabled:opacity-50">
+                    {versionBusy === original.id ? <Loader2 size={13} className="animate-spin"/> : <FileDown size={13}/>} Baixar PDF da original
+                  </button>
+                </div>
+              )}
 
               <div className="grid gap-3 sm:grid-cols-2">
                 <div className="sm:col-span-2">
@@ -297,7 +343,12 @@ export default function AttendanceListEditor() {
                   <ul className="space-y-2">
                     {history.map(h => (
                       <li key={h.id} className="rounded-xl border border-slate-200 p-3">
-                        <p className="text-xs font-bold text-slate-800">{fmtDateTime(h.createdAt)} · {h.userName}</p>
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <p className="text-xs font-bold text-slate-800">{fmtDateTime(h.createdAt)} · {h.userName}</p>
+                          {h.hasSnapshot && <button type="button" onClick={() => downloadVersion(h.id)} disabled={versionBusy === h.id} className="rounded-lg border border-slate-200 px-2 py-1 text-[11px] font-bold text-slate-700 hover:bg-slate-50 inline-flex items-center gap-1 disabled:opacity-50">
+                            {versionBusy === h.id ? <Loader2 size={11} className="animate-spin"/> : <FileDown size={11}/>} {h === original ? 'PDF da original' : 'PDF antes desta edição'}
+                          </button>}
+                        </div>
                         <ul className="mt-1 space-y-0.5">
                           {(Array.isArray(h.changes) ? h.changes : []).map((c, i) => (
                             <li key={i} className="text-[11px] text-slate-600"><span className="font-bold text-slate-700">{c.label}:</span> <span className="line-through decoration-slate-400">{fmtValue(c.field, c.before)}</span> → <span className="text-slate-900">{fmtValue(c.field, c.after)}</span></li>

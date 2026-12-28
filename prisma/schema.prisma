@@ -714,6 +714,8 @@ model MeetingEditLog {
   userId    String?
   userName  String
   changes   Json
+  /// Cópia da lista antes desta edição (a do 1º registro é a original).
+  snapshot  Json?
   createdAt DateTime @default(now())
 
   @@index([meetingId, createdAt])

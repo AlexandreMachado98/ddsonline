@@ -6,14 +6,17 @@
 //
 // GET ?q=&page=   → listas com assinaturas que o usuário pode editar
 // GET ?id=        → dados da lista para edição (anexos, assinantes, histórico)
+// GET ?id=&version=<histórico> → cópia da lista como estava antes daquela edição
+//                                (a do 1º registro é a original, guardada intacta)
 // PUT { meetingId, topic, farm, classification, instructorName, objective,
 //       programmaticContent, createdAt, endedAt, attachments? }
 import { NextResponse } from 'next/server';
+import { Prisma } from '@prisma/client';
 import prisma from '@/lib/prisma';
 import { getAuthenticatedUser, logSecurityEvent } from '@/lib/auth';
 import { validateAttachment } from '@/lib/fileValidation';
 import { computeDocumentHash } from '@/lib/ddsScheduleSync';
-import { EDITABLE_FIELDS, ensureMeetingEditLogTable, type EditableField, type FieldChange } from '@/lib/meetingEditLog';
+import { EDITABLE_FIELDS, ensureMeetingEditLogTable, type EditableField, type FieldChange, type ListSnapshot } from '@/lib/meetingEditLog';
 
 export const dynamic = 'force-dynamic';
 const noStore = { 'Cache-Control': 'no-store, max-age=0' };
@@ -79,12 +82,26 @@ export async function GET(req: Request) {
   if (!meeting) return fail('Lista não encontrada.', 404);
   if (!canEdit(user, meeting)) return fail('Você não tem permissão para editar esta lista.', 403);
 
+  const version = url.searchParams.get('version');
+  if (version) {
+    if (!(await ensureMeetingEditLogTable())) return fail('Histórico indisponível agora. Tente de novo.', 503);
+    const entry = await prisma.meetingEditLog.findFirst({ where: { id: version, meetingId: id }, select: { snapshot: true, createdAt: true } });
+    if (!entry?.snapshot) return fail('Versão não encontrada.', 404);
+    return NextResponse.json({ success: true, snapshot: entry.snapshot, savedAt: entry.createdAt }, { headers: noStore });
+  }
+
   let history: any[] = [];
   if (await ensureMeetingEditLogTable()) {
     history = await prisma.meetingEditLog.findMany({
       where: { meetingId: id }, orderBy: { createdAt: 'desc' }, take: 30,
+      // A cópia (com os anexos) só é lida quando alguém pede o PDF daquela versão.
       select: { id: true, userName: true, changes: true, createdAt: true }
     });
+    // Registros com cópia guardada (os de antes desta função não têm).
+    const withCopy = new Set((await prisma.meetingEditLog.findMany({
+      where: { meetingId: id, NOT: { snapshot: { equals: Prisma.AnyNull } } }, select: { id: true }
+    })).map(r => r.id));
+    history = history.map(h => ({ ...h, hasSnapshot: withCopy.has(h.id) }));
   }
   const { weeklyTheme, weeklyNotice, organizerId: _o, ...rest } = meeting;
   return NextResponse.json({
@@ -155,7 +172,8 @@ export async function PUT(req: Request) {
     }
   }
 
-  const logReady = await ensureMeetingEditLogTable();
+  // Sem o histórico não dá para guardar a versão anterior: nesse caso não edita.
+  if (!(await ensureMeetingEditLogTable())) return fail('Não foi possível guardar a versão original agora. Nada foi alterado; tente de novo.', 503);
 
   const result = await prisma.$transaction(async tx => {
     // Mesmo bloqueio das assinaturas: ninguém assina no meio da edição.
@@ -164,11 +182,18 @@ export async function PUT(req: Request) {
       where: { id: meetingId },
       select: {
         topic: true, farm: true, classification: true, instructorName: true, objective: true, programmaticContent: true,
-        createdAt: true, endedAt: true, status: true,
-        attachments: { orderBy: { order: 'asc' }, select: { id: true, displayName: true, fileName: true } }
+        createdAt: true, endedAt: true, status: true, documentHash: true,
+        attachments: { orderBy: { order: 'asc' }, select: { id: true, displayName: true, fileName: true, description: true, mimeType: true, fileSize: true, fileData: true, pageCount: true, order: true } }
       }
     });
     if (!before) return null;
+    // Cópia intacta da lista como está agora, guardada junto com o registro desta edição.
+    const snapshot: ListSnapshot = {
+      topic: before.topic, farm: before.farm, classification: before.classification, instructorName: before.instructorName,
+      objective: before.objective, programmaticContent: before.programmaticContent,
+      createdAt: before.createdAt.toISOString(), endedAt: asIso(before.endedAt), documentHash: before.documentHash,
+      attachments: before.attachments.map(a => ({ fileName: a.fileName, displayName: a.displayName, description: a.description, mimeType: a.mimeType, fileSize: a.fileSize, fileData: a.fileData, pageCount: a.pageCount, order: a.order }))
+    };
 
     const next: Record<EditableField, string | Date | null> = { topic, farm, classification, instructorName, objective, programmaticContent, createdAt, endedAt };
     const changes: FieldChange[] = [];
@@ -219,9 +244,7 @@ export async function PUT(req: Request) {
       await tx.meeting.update({ where: { id: meetingId }, data: { documentHash: computeDocumentHash(current, current.endedAt || new Date()) } });
     }
 
-    if (logReady) {
-      await tx.meetingEditLog.create({ data: { meetingId, userId: user.id, userName: user.name || 'Usuário', changes: changes as any } });
-    }
+    await tx.meetingEditLog.create({ data: { meetingId, userId: user.id, userName: user.name || 'Usuário', changes: changes as any, snapshot: snapshot as any } });
     return { changes };
   }, { timeout: 30000 });
 
