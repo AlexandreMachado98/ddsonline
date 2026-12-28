@@ -7,7 +7,7 @@ import {
   Brain,
   LayoutDashboard, FileText, PlusCircle, Award, 
   Trophy, BookOpen, BarChart3, User, LogOut, 
-  ChevronRight, Shield, X, CheckSquare, CalendarDays, Megaphone, Contact, PartyPopper
+  ChevronRight, Shield, X, CheckSquare, CalendarDays, Megaphone, Contact, PartyPopper, Settings
 } from 'lucide-react';
 import DdsLogo from '@/components/DdsLogo';
 import { useAuth } from '@/context/AuthContext';
@@ -138,6 +138,17 @@ export default function Sidebar({ isOpen, onClose, onOpenProfile }: SidebarProps
           href: '/admin/bi',
           icon: BarChart3,
           active: pathname === '/admin/bi'
+        }
+      ]
+    },
+    {
+      label: 'SISTEMA',
+      items: [
+        {
+          label: 'Configurações',
+          href: '/admin/configuracoes',
+          icon: Settings,
+          active: pathname?.startsWith('/admin/configuracoes')
         }
       ]
     }

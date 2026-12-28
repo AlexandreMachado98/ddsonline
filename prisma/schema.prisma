@@ -106,6 +106,7 @@ model Meeting {
   weeklyNotice        DdsNotice?        // preenchido quando é a lista de um comunicado do DDS Semanal
   feedbacks           DdsFeedback[]     @relation("FeedbackMeeting")
   evaluatedFeedbacks  DdsFeedback[]     @relation("FeedbackPreviousMeeting")
+  editLogs            MeetingEditLog[]
 
   @@index([organizerId, status, createdAt(sort: Desc)])
   @@index([companyId])
@@ -705,6 +706,19 @@ model DdsNotice {
 
 // Assinatura de comunicado copiada da assinatura de um tema do DDS Semanal, depois de o
 // colaborador confirmar "Li e estou ciente" na janela obrigatória antes do tema.
+// Histórico das edições feitas no Editor de listas de presença (Configurações).
+model MeetingEditLog {
+  id        String   @id @default(uuid())
+  meetingId String
+  meeting   Meeting  @relation(fields: [meetingId], references: [id], onDelete: Cascade)
+  userId    String?
+  userName  String
+  changes   Json
+  createdAt DateTime @default(now())
+
+  @@index([meetingId, createdAt])
+}
+
 // Assinatura do responsável guardada no perfil: sai automaticamente na declaração da
 // lista de presença em PDF quando "assinar automaticamente" está ligado.
 model UserSignature {
