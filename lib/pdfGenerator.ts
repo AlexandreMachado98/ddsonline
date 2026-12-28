@@ -118,7 +118,8 @@ export interface MeetingData {
   endedAt?: string | null;
   instructorName?: string | null;
   classification?: string | null;
-  organizer?: { name: string; position?: string | null; company?: string | null };
+  /** signature: assinatura automática do responsável (data URL), quando ligada no perfil. */
+  organizer?: { name: string; position?: string | null; company?: string | null; signature?: string | null };
   attendees?: AttendanceData[];
   groupPhoto?: string | string[] | null;
   attachments?: AttachmentPdfData[];
@@ -1314,7 +1315,8 @@ export async function generateDdsPdf(meeting: MeetingData): Promise<void> {
     const declText = 'Declaro para os devidos fins de registro de Segurança e Saúde no Trabalho que os conteúdos e orientações de segurança foram ministrados aos colaboradores listados nesta lista de presença, com base nas diretrizes internas de prevenção de acidentes da empresa.';
     const declLines = doc.splitTextToSize(declText, fullWidth - 12);
     const declLineCount = Array.isArray(declLines) ? declLines.length : 1;
-    const declBlockH = 32 + declLineCount * 3.5;
+    const responsibleSignature = normalizeImageDataUrl(meeting.organizer?.signature || '');
+    const declBlockH = 32 + declLineCount * 3.5 + (responsibleSignature ? 8 : 0);
 
     // Verifica se cabe na página antes do rodapé; se não, adiciona página
     if (versoY + declBlockH > pageHeight - 25) {
@@ -1338,7 +1340,20 @@ export async function generateDdsPdf(meeting: MeetingData): Promise<void> {
     doc.text(declLines, 19, versoY + 11);
 
     // Linha de Assinatura do Instrutor
-    const signY = versoY + declBlockH - 12;
+    const signY = versoY + declBlockH - (responsibleSignature ? 15 : 12);
+    // Assinatura automática do responsável (guardada no perfil) sobre a linha.
+    if (responsibleSignature) {
+      try {
+        const props = doc.getImageProperties(responsibleSignature);
+        const maxW = 60, maxH = 16;
+        const ratio = props.width && props.height ? props.width / props.height : 3;
+        let h = maxH, w = h * ratio;
+        if (w > maxW) { w = maxW; h = w / ratio; }
+        doc.addImage(responsibleSignature, props.fileType || 'PNG', pageWidth / 2 - w / 2, signY - h - 0.5, w, h);
+      } catch (sigError) {
+        console.warn('Assinatura do responsável não pôde ser desenhada no PDF:', sigError);
+      }
+    }
     doc.setDrawColor(150, 150, 150);
     doc.setLineWidth(0.3);
     doc.line(pageWidth / 2 - 50, signY, pageWidth / 2 + 50, signY);
@@ -1353,6 +1368,11 @@ export async function generateDdsPdf(meeting: MeetingData): Promise<void> {
     doc.setFont('helvetica', 'normal');
     doc.setTextColor(textMuted[0], textMuted[1], textMuted[2]);
     doc.text('Instrutor / Responsável pelo Treinamento', pageWidth / 2, signY + 7.5, { align: 'center' });
+    if (responsibleSignature) {
+      doc.setFontSize(6);
+      doc.setTextColor(textMuted[0], textMuted[1], textMuted[2]);
+      doc.text('Assinatura eletrônica do responsável, cadastrada no perfil do DDS ON', pageWidth / 2, signY + 11, { align: 'center' });
+    }
   }
 
   // =========================================================================

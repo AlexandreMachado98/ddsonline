@@ -2,6 +2,7 @@
 import { NextResponse } from 'next/server';
 import { MAX_LIVE_ROOMS, manualRoomsOnly } from '@/lib/liveRooms';
 import { withNoticeAck } from '@/lib/noticeAck';
+import { signatureForMeeting } from '@/lib/userSignature';
 import prisma from '@/lib/prisma';
 import { getAuthenticatedUser, logSecurityEvent } from '@/lib/auth';
 import { ensureDdsScheduleTables } from '@/lib/ddsScheduleTables';
@@ -179,7 +180,10 @@ export async function GET(req: Request) {
         const fixationSurvey = await meetingSurveyEnabled(meeting.id, meeting.classification);
         // Comunicado: marca as assinaturas que vieram da ciência antes de um tema do DDS Semanal.
         const attendees = await withNoticeAck(meeting.attendees);
-        return NextResponse.json({ success: true, meeting: { ...meeting, attendees, feedbackSummary, fixationSurvey } });
+        // Assinatura automática do responsável na declaração do PDF (só nesta ata completa, que é restrita).
+        const organizerSignature = await signatureForMeeting(meeting, meeting.organizer?.name);
+        const organizer = meeting.organizer ? { ...meeting.organizer, ...(organizerSignature ? { signature: organizerSignature } : {}) } : meeting.organizer;
+        return NextResponse.json({ success: true, meeting: { ...meeting, organizer, attendees, feedbackSummary, fixationSurvey } });
       }
 
       // Projeção ultraleve para participantes (QR Code / tela do colaborador):
