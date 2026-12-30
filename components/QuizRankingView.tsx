@@ -9,6 +9,7 @@ import {
 } from 'lucide-react';
 import { QuizRankingSummary, QuizRankingItem } from '@/lib/quizRanking';
 import { generateQuizRankingPdf } from '@/lib/quizRankingPdf';
+import { shortTopic } from '@/lib/fileName';
 
 interface QuizRankingViewProps {
   quizId: string;
@@ -160,7 +161,7 @@ export default function QuizRankingView({
         generatedAt: new Date()
       });
 
-      const cleanFileName = `Ranking_${quizTitle.replace(/[^a-zA-Z0-9]/g, '_')}_${new Date().toISOString().slice(0, 10)}.pdf`;
+      const cleanFileName = `Ranking_${shortTopic(quizTitle, 'Questionario')}_${new Date().toISOString().slice(0, 10)}.pdf`;
       doc.save(cleanFileName);
     } catch (err) {
       console.error('Erro ao exportar PDF do ranking:', err);
