@@ -1,6 +1,7 @@
 import jsPDF from 'jspdf';
 import autoTable from 'jspdf-autotable';
 import { PDFDocument } from 'pdf-lib';
+import { ddsPdfName } from '@/lib/fileName';
 import { LEGACY_REASON, type RectificationInfo, type SignatureStatus } from '@/lib/rectification';
 
 export interface AttachmentPdfData {
@@ -1699,8 +1700,7 @@ export async function generateDdsPdf(meeting: MeetingData): Promise<void> {
     doc.text('© 2026 AM TST. Todos os direitos reservados. DDS ON é uma plataforma da AM TST.', pageWidth/2, pageHeight - 2, { align: 'center' });
   }
 
-  const cleanTopic = (meeting.topic || 'DDS').replace(/[^a-zA-Z0-9]/g, '_');
-  const fileName = `Relatorio_Auditoria_DDS_ON_${cleanTopic}_${rect ? `RETIFICADA_REV${rect.revision}_` : ''}${new Date().toISOString().slice(0, 10)}.pdf`;
+  const fileName = ddsPdfName(meeting.topic, meeting.createdAt, rect?.revision);
 
   // =========================================================================
   // CONSOLIDAÇÃO VETORIAL DOS PDFs ANEXADOS USANDO PDF-LIB
