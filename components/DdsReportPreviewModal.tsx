@@ -8,6 +8,7 @@ import {
   Check, FileSpreadsheet, LayoutList, FileImage, 
   AlertCircle, ExternalLink, Image as ImageIcon
 } from 'lucide-react';
+import { LEGACY_REASON } from '@/lib/rectification';
 import { generateDdsPdf, MeetingData, parseGroupPhotos, normalizeAttendee } from '@/lib/pdfGenerator';
 
 interface DdsReportPreviewModalProps {
@@ -362,6 +363,15 @@ export default function DdsReportPreviewModal({
               </div>
             </div>
 
+            {meeting.rectification && (
+              <div className="rounded-xl border border-amber-400 bg-amber-50 p-3 text-[11px] text-slate-800 space-y-1">
+                <p className="font-black text-amber-900 uppercase">Lista retificada após as assinaturas · Revisão {meeting.rectification.revision}</p>
+                <p>Por {meeting.rectification.rectifiedBy} em {new Date(meeting.rectification.rectifiedAt).toLocaleString('pt-BR')}. Motivo: {meeting.rectification.reason || LEGACY_REASON}</p>
+                <p>Alterado: {meeting.rectification.changes.map(c => c.label).join(', ')}.</p>
+                <p>Confirmaram a nova versão: {meeting.rectification.confirmed} de {meeting.rectification.confirmed + meeting.rectification.pending}.</p>
+              </div>
+            )}
+
             {/* Objetivo do DDS (se informado) */}
             {meeting.objective && (
               <div className="bg-slate-50/80 border-l-4 border-l-emerald-700 border border-slate-200/60 rounded-r-xl p-3">
@@ -453,6 +463,8 @@ export default function DdsReportPreviewModal({
                                 >
                                   <img src={attendee.signature} alt="Assinatura" className="max-h-full max-w-full object-contain" />
                                 </div>
+                              ) : attendee.signatureStatus === 'PENDING' ? (
+                                <span className="text-amber-700 text-[10px] font-bold" title="Assinou só a versão anterior à retificação">Pendente</span>
                               ) : (
                                 <span className="text-slate-400 text-[10px] italic">Não assinada</span>
                               )}

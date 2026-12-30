@@ -1,15 +1,17 @@
 'use client';
 
-// Editor de listas de presença (Configurações → Editor de listas de presença).
+// Retificação de listas de presença (Configurações → Retificar lista de presença).
 // Escolhe uma lista que já tem assinaturas e edita tema, local, classificação, instrutor,
-// datas, objetivo, conteúdo programático e anexos. As assinaturas não mudam; cada
-// alteração fica no histórico da lista.
+// datas, objetivo, conteúdo programático e anexos. Exige motivo, guarda a versão anterior
+// e gera um link para os participantes assinarem a versão nova.
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  AlertTriangle, Archive, CalendarDays, Check, ChevronDown, ChevronRight, FileDown, History, Loader2,
+  AlertTriangle, Archive, CalendarDays, Check, Copy, ChevronDown, ChevronRight, FileDown, History, Loader2,
   MapPin, PenLine, RotateCcw, Search, Users, X
 } from 'lucide-react';
+import { useSearchParams } from 'next/navigation';
+import { LEGACY_REASON, MAX_REASON, MIN_REASON, type RectificationInfo, type SignatureStatus } from '@/lib/rectification';
 import AttachmentManager, { DdsAttachment } from '@/components/AttachmentManager';
 
 type ListItem = {
@@ -22,10 +24,11 @@ type Detail = {
   createdAt: string; endedAt: string | null; instructorName: string | null; objective: string | null;
   programmaticContent: string | null; attendanceCollectionOpen: boolean; documentHash: string | null;
   organizer: { name: string } | null; origin: ListItem['origin'];
-  attendees: { id: string; name: string; cpf: string; createdAt: string }[];
+  attendees: { id: string; name: string; cpf: string; createdAt: string; signatureStatus?: SignatureStatus; confirmedAt?: string }[];
+  rectification: (RectificationInfo & { confirmToken: string | null }) | null;
   attachments: DdsAttachment[];
 };
-type HistoryEntry = { id: string; userName: string; createdAt: string; hasSnapshot?: boolean; changes: { field: string; label: string; before: string | null; after: string | null }[] };
+type HistoryEntry = { id: string; userName: string; reason: string | null; createdAt: string; hasSnapshot?: boolean; changes: { field: string; label: string; before: string | null; after: string | null }[] };
 type Form = {
   topic: string; farm: string; classification: string; instructorName: string;
   createdAt: string; endedAt: string; objective: string; programmaticContent: string;
@@ -57,8 +60,8 @@ const formFrom = (m: Detail): Form => ({
 const attKey = (list: DdsAttachment[]) => JSON.stringify(list.map(a => [a.id || a.fileName, a.displayName || '', a.description || '']));
 
 /**
- * PDF de uma versão guardada: assinaturas atuais (as mesmas, o editor não as altera)
- * com o tema, o conteúdo, as datas, os anexos e o código de integridade daquela versão.
+ * PDF de uma versão guardada: tema, conteúdo, datas, anexos e código de integridade
+ * daquela versão, só com as assinaturas feitas para ela.
  */
 async function downloadVersionPdf(meetingId: string, versionId: string) {
   const [full, version] = await Promise.all([
@@ -66,10 +69,10 @@ async function downloadVersionPdf(meetingId: string, versionId: string) {
     api(`${API}?id=${encodeURIComponent(meetingId)}&version=${encodeURIComponent(versionId)}`)
   ]);
   const m = full.meeting; const v = version.snapshot;
-  if (!m?.attendees?.length) throw new Error('Esta lista não tem assinaturas.');
+  if (!version.attendees?.length) throw new Error('Esta lista não tem assinaturas.');
   const { generateDdsPdf } = await import('@/lib/pdfGenerator');
   await generateDdsPdf({
-    id: m.id, type: m.type, organizer: m.organizer, groupPhoto: m.groupPhoto, attendees: m.attendees, feedbackSummary: m.feedbackSummary,
+    id: m.id, type: m.type, organizer: m.organizer, groupPhoto: m.groupPhoto, attendees: version.attendees, rectification: version.rectification, feedbackSummary: m.feedbackSummary,
     topic: v.topic, farm: v.farm, classification: v.classification, instructorName: v.instructorName,
     objective: v.objective, programmaticContent: v.programmaticContent, createdAt: v.createdAt, endedAt: v.endedAt,
     attachments: v.attachments || [], documentHash: v.documentHash
@@ -102,6 +105,9 @@ export default function AttendanceListEditor() {
   const [showSigners, setShowSigners] = useState(false);
   const [downloading, setDownloading] = useState(false);
   const [versionBusy, setVersionBusy] = useState<string | null>(null);
+  const [reason, setReason] = useState('');
+  const [copied, setCopied] = useState(false);
+  const linkedId = useSearchParams().get('id');
   const editorRef = useRef<HTMLDivElement>(null);
 
   const loadLists = useCallback(async (query: string, pageNo: number) => {
@@ -126,7 +132,7 @@ export default function AttendanceListEditor() {
 
   const open = async (id: string) => {
     if (dirty && !window.confirm('Há alterações não salvas nesta lista. Descartar e abrir outra?')) return;
-    setSelectedId(id); setLoadingDetail(true); setMessage(null); setShowSigners(false);
+    setSelectedId(id); setLoadingDetail(true); setMessage(null); setShowSigners(false); setReason(''); setCopied(false);
     try {
       const d = await api(`${API}?id=${encodeURIComponent(id)}`);
       setDetail(d.meeting); setHistory(d.history || []); setForm(formFrom(d.meeting)); setAttachments(d.meeting.attachments || []);
@@ -135,9 +141,22 @@ export default function AttendanceListEditor() {
     finally { setLoadingDetail(false); }
   };
 
+  // Aberta pelo aviso do Histórico (?id=).
+  useEffect(() => { if (linkedId) open(linkedId); /* eslint-disable-next-line react-hooks/exhaustive-deps */ }, [linkedId]);
+
+  const closed = Boolean(detail && detail.status === 'ENDED' && !detail.attendanceCollectionOpen);
+  const reasonOk = reason.trim().length >= MIN_REASON;
+  const confirmUrl = detail?.rectification?.confirmToken && typeof window !== 'undefined'
+    ? `${window.location.origin}/retificacao/${detail.rectification.confirmToken}` : '';
+  const copyLink = async () => {
+    try { await navigator.clipboard.writeText(confirmUrl); setCopied(true); setTimeout(() => setCopied(false), 3000); }
+    catch { setMessage({ ok: false, text: 'Não foi possível copiar. Selecione o link e copie.' }); }
+  };
+
   const save = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!detail || !form) return;
+    if (!window.confirm(`Criar uma versão retificada desta lista? Quem já assinou (${detail.attendees.length}) precisará confirmar a nova versão.`)) return;
     setSaving(true); setMessage(null);
     try {
       const savedIds = new Set(detail.attachments.map(a => a.id));
@@ -145,7 +164,7 @@ export default function AttendanceListEditor() {
       const d = await api(API, {
         method: 'PUT', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          meetingId: detail.id, ...form,
+          meetingId: detail.id, ...form, reason: reason.trim(),
           createdAt: fromLocalInput(form.createdAt), endedAt: fromLocalInput(form.endedAt),
           // Anexos já salvos vão só com o id (o arquivo fica no servidor); novos vão com o conteúdo.
           ...(attachmentsChanged ? {
@@ -155,7 +174,7 @@ export default function AttendanceListEditor() {
           } : {})
         })
       });
-      setMessage({ ok: true, text: d.message });
+      setMessage({ ok: true, text: d.message }); setReason('');
       const fresh = await api(`${API}?id=${encodeURIComponent(detail.id)}`);
       setDetail(fresh.meeting); setHistory(fresh.history || []); setForm(formFrom(fresh.meeting)); setAttachments(fresh.meeting.attachments || []);
       setLists(prev => prev.map(l => (l.id === detail.id ? { ...l, topic: fresh.meeting.topic, farm: fresh.meeting.farm, classification: fresh.meeting.classification, createdAt: fresh.meeting.createdAt, endedAt: fresh.meeting.endedAt } : l)));
@@ -254,11 +273,26 @@ export default function AttendanceListEditor() {
 
             <div className="p-4 sm:p-5 space-y-5">
               <div className="rounded-xl border border-amber-200 bg-amber-50 p-3 text-xs text-amber-900 space-y-1">
-                <p className="font-bold flex items-center gap-1.5"><AlertTriangle size={14}/> As {detail.attendees.length} assinaturas desta lista são mantidas como estão.</p>
-                <p>Você muda só os dados da apresentação. Antes de salvar, o sistema guarda uma cópia intacta da versão atual; a lista original pode ser baixada a qualquer momento. Cada alteração fica no histórico desta lista, com o seu nome, a data e o valor anterior.</p>
+                <p className="font-bold flex items-center gap-1.5"><AlertTriangle size={14}/> As assinaturas atuais valem só para a versão atual.</p>
+                <p>Ao salvar, o sistema guarda a versão atual e cria uma retificada. Quem já assinou fica pendente até confirmar pelo link. O PDF sai marcado como retificada, com o motivo, o que mudou, seu nome e a data.</p>
                 {detail.origin !== 'room' && <p>Esta lista veio do {originLabel[detail.origin]}: o cronograma continua mostrando o tema original; a lista de presença e o PDF passam a mostrar o novo.</p>}
-                {(detail.status === 'LIVE' || detail.attendanceCollectionOpen) && <p>A lista ainda está recebendo assinaturas: quem assinar depois verá os dados novos.</p>}
+                {!closed && <p className="font-bold">A lista ainda está recebendo assinaturas. Encerre a coleta antes de retificar.</p>}
               </div>
+
+              {detail.rectification && (
+                <div className="rounded-xl border border-blue-200 bg-blue-50 p-3 space-y-2">
+                  <p className="text-sm font-black text-slate-900">Revisão {detail.rectification.revision}: {detail.rectification.confirmed} de {detail.rectification.confirmed + detail.rectification.pending} confirmaram</p>
+                  {detail.rectification.pending > 0 && confirmUrl && (
+                    <>
+                      <p className="text-xs text-slate-700">Envie este link aos participantes pendentes:</p>
+                      <div className="flex gap-2">
+                        <input readOnly value={confirmUrl} onFocus={e => e.target.select()} aria-label="Link de confirmação" className={`${inputCls} min-w-0 text-xs`}/>
+                        <button type="button" onClick={copyLink} className="shrink-0 rounded-xl bg-blue-600 px-3 py-2 text-xs font-bold text-white hover:bg-blue-500 inline-flex items-center gap-1.5">{copied ? <Check size={13}/> : <Copy size={13}/>} {copied ? 'Copiado' : 'Copiar'}</button>
+                      </div>
+                    </>
+                  )}
+                </div>
+              )}
 
               {original && !original.hasSnapshot && (
                 <p className="rounded-xl border border-slate-200 bg-slate-50 p-3 text-[11px] text-slate-600">A 1ª edição desta lista ({fmtDateTime(original.createdAt)}) foi feita antes de o sistema guardar a original; a partir das próximas edições, cada versão anterior fica guardada.</p>
@@ -268,7 +302,7 @@ export default function AttendanceListEditor() {
                   <span className="shrink-0 rounded-lg bg-white border border-slate-200 p-2 text-slate-700"><Archive size={18}/></span>
                   <div className="min-w-0 flex-1">
                     <p className="text-sm font-black text-slate-900">Versão original guardada</p>
-                    <p className="text-[11px] text-slate-600">Como a lista estava antes da 1ª edição ({fmtDateTime(original.createdAt)}), com as mesmas assinaturas.</p>
+                    <p className="text-[11px] text-slate-600">Como a lista estava antes da 1ª edição ({fmtDateTime(original.createdAt)}), com as assinaturas originais.</p>
                   </div>
                   <button type="button" onClick={() => downloadVersion(original.id)} disabled={versionBusy === original.id} className="rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs font-bold text-slate-800 hover:bg-slate-100 inline-flex items-center gap-1.5 disabled:opacity-50">
                     {versionBusy === original.id ? <Loader2 size={13} className="animate-spin"/> : <FileDown size={13}/>} Baixar PDF da original
@@ -323,23 +357,29 @@ export default function AttendanceListEditor() {
                 <AttachmentManager attachments={attachments} onChange={setAttachments}/>
               </div>
 
+              <div>
+                <label htmlFor="le-reason" className={labelCls}>Motivo da retificação (obrigatório)</label>
+                <textarea id="le-reason" value={reason} onChange={e => setReason(e.target.value)} rows={2} maxLength={MAX_REASON} placeholder="Ex.: o tema foi digitado errado na abertura da lista" className={inputCls}/>
+                <p className="mt-1 text-[11px] text-slate-500">Aparece no PDF e para os participantes. Mínimo de {MIN_REASON} caracteres.</p>
+              </div>
+
               <div className="rounded-xl border border-slate-200">
                 <button type="button" onClick={() => setShowSigners(s => !s)} aria-expanded={showSigners} className="w-full flex items-center justify-between px-3 py-2.5 text-sm font-bold text-slate-800">
-                  <span className="inline-flex items-center gap-2"><Users size={15}/> Assinaturas mantidas ({detail.attendees.length})</span>
+                  <span className="inline-flex items-center gap-2"><Users size={15}/> Participantes ({detail.attendees.length})</span>
                   {showSigners ? <ChevronDown size={15}/> : <ChevronRight size={15}/>}
                 </button>
                 {showSigners && (
                   <ol className="border-t border-slate-100 max-h-64 overflow-y-auto text-xs divide-y divide-slate-50">
                     {detail.attendees.map((a, i) => (
-                      <li key={a.id} className="px-3 py-1.5 flex justify-between gap-3"><span className="text-slate-800 font-semibold">{i + 1}. {a.name}</span><span className="text-slate-500 shrink-0">{fmtDateTime(a.createdAt)}</span></li>
+                      <li key={a.id} className="px-3 py-1.5 flex justify-between gap-3"><span className="text-slate-800 font-semibold">{i + 1}. {a.name}</span><span className="text-slate-500 shrink-0">{a.signatureStatus === 'PENDING' ? <strong className="text-amber-700">Pendente</strong> : a.confirmedAt ? `Confirmou em ${fmtDateTime(a.confirmedAt)}` : fmtDateTime(a.createdAt)}</span></li>
                     ))}
                   </ol>
                 )}
               </div>
 
               <div>
-                <h3 className="text-sm font-black text-slate-900 flex items-center gap-2 mb-2"><History size={15}/> Histórico de edições</h3>
-                {!history.length ? <p className="text-xs text-slate-500">Esta lista ainda não foi editada por aqui.</p> : (
+                <h3 className="text-sm font-black text-slate-900 flex items-center gap-2 mb-2"><History size={15}/> Histórico de retificações</h3>
+                {!history.length ? <p className="text-xs text-slate-500">Esta lista ainda não foi retificada.</p> : (
                   <ul className="space-y-2">
                     {history.map(h => (
                       <li key={h.id} className="rounded-xl border border-slate-200 p-3">
@@ -349,6 +389,7 @@ export default function AttendanceListEditor() {
                             {versionBusy === h.id ? <Loader2 size={11} className="animate-spin"/> : <FileDown size={11}/>} {h === original ? 'PDF da original' : 'PDF antes desta edição'}
                           </button>}
                         </div>
+                        <p className="mt-1 text-[11px] text-slate-700"><span className="font-bold">Motivo:</span> {h.reason || LEGACY_REASON}</p>
                         <ul className="mt-1 space-y-0.5">
                           {(Array.isArray(h.changes) ? h.changes : []).map((c, i) => (
                             <li key={i} className="text-[11px] text-slate-600"><span className="font-bold text-slate-700">{c.label}:</span> <span className="line-through decoration-slate-400">{fmtValue(c.field, c.before)}</span> → <span className="text-slate-900">{fmtValue(c.field, c.after)}</span></li>
@@ -363,11 +404,11 @@ export default function AttendanceListEditor() {
 
             <footer className="sticky bottom-0 p-3 sm:p-4 border-t border-slate-100 bg-white/95 backdrop-blur rounded-b-2xl flex flex-wrap items-center gap-2 justify-end">
               {message && <p role="status" className={`mr-auto text-xs font-semibold ${message.ok ? 'text-emerald-700' : 'text-rose-700'}`}>{message.text}</p>}
-              {dirty && !message && <p className="mr-auto text-xs font-semibold text-amber-700">Alterações não salvas</p>}
+              {dirty && !message && <p className="mr-auto text-xs font-semibold text-amber-700">{!closed ? 'Encerre a coleta antes de retificar' : reasonOk ? 'Alterações não salvas' : 'Informe o motivo para salvar'}</p>}
               <button type="button" disabled={!dirty || saving} onClick={() => { setForm(formFrom(detail)); setAttachments(detail.attachments); setMessage(null); }} className="rounded-xl border border-slate-300 px-3 py-2 text-xs font-bold text-slate-700 hover:bg-slate-50 inline-flex items-center gap-1.5 disabled:opacity-40"><RotateCcw size={13}/> Descartar</button>
               <button type="button" onClick={() => { if (!dirty || window.confirm('Fechar sem salvar?')) { setSelectedId(null); setDetail(null); setForm(null); setMessage(null); } }} className="rounded-xl px-3 py-2 text-xs font-bold text-slate-500 hover:text-slate-800 inline-flex items-center gap-1"><X size={13}/> Fechar</button>
-              <button type="submit" disabled={!dirty || saving} className="rounded-xl bg-blue-600 hover:bg-blue-500 px-4 py-2 text-xs font-black text-white inline-flex items-center gap-1.5 disabled:opacity-40">
-                {saving ? <Loader2 size={13} className="animate-spin"/> : <Check size={13}/>} Salvar alterações
+              <button type="submit" disabled={!dirty || saving || !closed || !reasonOk} className="rounded-xl bg-blue-600 hover:bg-blue-500 px-4 py-2 text-xs font-black text-white inline-flex items-center gap-1.5 disabled:opacity-40">
+                {saving ? <Loader2 size={13} className="animate-spin"/> : <Check size={13}/>} Salvar retificação
               </button>
             </footer>
           </form>

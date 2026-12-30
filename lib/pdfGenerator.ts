@@ -1,6 +1,7 @@
 import jsPDF from 'jspdf';
 import autoTable from 'jspdf-autotable';
 import { PDFDocument } from 'pdf-lib';
+import { LEGACY_REASON, type RectificationInfo, type SignatureStatus } from '@/lib/rectification';
 
 export interface AttachmentPdfData {
   id?: string;
@@ -31,6 +32,9 @@ export interface AttendanceData {
   exitSignature?: string;
   /** Comunicado: assinatura copiada do DDS Semanal (tema) depois de "Li e estou ciente". */
   acknowledgedFrom?: string;
+  /** Lista retificada: se a assinatura vale para a versão atual. */
+  signatureStatus?: SignatureStatus;
+  confirmedAt?: string;
 }
 
 /**
@@ -124,6 +128,8 @@ export interface MeetingData {
   groupPhoto?: string | string[] | null;
   attachments?: AttachmentPdfData[];
   documentHash?: string | null;
+  /** Preenchido quando a lista foi alterada depois de assinada. */
+  rectification?: RectificationInfo | null;
   /** Pesquisa de fixação respondida neste DDS (sobre o DDS anterior de cada colaborador). */
   feedbackSummary?: { responses: number; recalled: number; signed: number } | null;
 }
@@ -609,7 +615,7 @@ export async function generateDdsPdf(meeting: MeetingData): Promise<void> {
   // =========================================================================
 
   // --- CABEÇALHO INSTITUCIONAL ---
-  drawInstitutionalHeader(28, 'LISTA DE PRESENÇA', 'REGISTRO INTEGRADO DE AÇÕES DE SAÚDE E SEGURANÇA DO TRABALHO');
+  drawInstitutionalHeader(28, meeting.rectification ? `LISTA DE PRESENÇA - RETIFICADA (REV. ${meeting.rectification.revision})` : 'LISTA DE PRESENÇA', 'REGISTRO INTEGRADO DE AÇÕES DE SAÚDE E SEGURANÇA DO TRABALHO');
 
   currentY = 36;
 
@@ -731,6 +737,45 @@ export async function generateDdsPdf(meeting: MeetingData): Promise<void> {
   doc.text(splitResp[0] || respName, 14 + (metaColW * 3) + 3, metaValY);
 
   currentY += 18;
+
+  // --- AVISO DE RETIFICAÇÃO ---
+  const rect = meeting.rectification;
+  if (rect) {
+    const short = (v: string | null, field: string) => {
+      if (!v) return '(vazio)';
+      if (field === 'createdAt' || field === 'endedAt') return new Date(v).toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' });
+      const clean = cleanTextForPdf(v).replace(/\s+/g, ' ');
+      return clean.length > 110 ? clean.slice(0, 110) + '...' : clean;
+    };
+    const total = rect.confirmed + rect.pending;
+    const lines: string[] = [
+      `Retificada em ${new Date(rect.rectifiedAt).toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' })} por ${cleanTextForPdf(rect.rectifiedBy)}. Motivo: ${cleanTextForPdf(rect.reason || LEGACY_REASON)}`,
+      ...rect.changes.map(c => `${c.label}: de "${short(c.before, c.field)}" para "${short(c.after, c.field)}"`),
+      `Confirmação da nova versão: ${rect.confirmed} de ${total} participante(s) que assinaram antes da retificação. ${rect.pending ? 'Os pendentes assinaram somente a versão anterior.' : ''}`,
+      `A versão original fica guardada no DDS ON.${rect.originalHash ? ` Integridade (SHA-256): ${rect.originalHash}` : ''}`
+    ];
+    doc.setFont('helvetica', 'normal');
+    doc.setFontSize(7);
+    const wrapped = lines.flatMap(l => doc.splitTextToSize(l, fullWidth - 10) as string[]);
+    const boxH = 9 + wrapped.length * 3.4;
+    if (currentY + boxH > pageHeight - 25) {
+      doc.addPage();
+      currentY = 20;
+    }
+    doc.setFillColor(255, 247, 230);
+    doc.setDrawColor(217, 119, 6);
+    doc.setLineWidth(0.3);
+    doc.roundedRect(14, currentY, fullWidth, boxH, 2, 2, 'FD');
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(7.5);
+    doc.setTextColor(146, 64, 14);
+    doc.text(`LISTA RETIFICADA APÓS AS ASSINATURAS - REVISÃO ${rect.revision}`, 19, currentY + 5);
+    doc.setFont('helvetica', 'normal');
+    doc.setFontSize(7);
+    doc.setTextColor(textDark[0], textDark[1], textDark[2]);
+    doc.text(wrapped, 19, currentY + 9, { lineHeightFactor: 1.38 });
+    currentY += boxH + 4;
+  }
 
   // --- OBJETIVO DO DDS (SE PREENCHIDO) ---
   const rawObjective = (meeting.objective || '').trim();
@@ -947,6 +992,12 @@ export async function generateDdsPdf(meeting: MeetingData): Promise<void> {
               doc.roundedRect(signX, signY, signW, signH, 1, 1, 'S');
 
               doc.addImage(signatureData, format, signX + 0.5, signY + 0.5, signW - 1, signH - 1);
+              if (attendee.signatureStatus === 'CONFIRMED' && attendee.confirmedAt) {
+                doc.setFontSize(4.8);
+                doc.setFont('helvetica', 'normal');
+                doc.setTextColor(textMuted[0], textMuted[1], textMuted[2]);
+                doc.text(`Confirmou a retificação em ${new Date(attendee.confirmedAt).toLocaleDateString('pt-BR')}`, data.cell.x + data.cell.width / 2, signY + signH + 1.7, { align: 'center' });
+              }
             } catch (e) {
               console.warn('Aviso: assinatura não pôde ser renderizada no PDF:', e);
               doc.setFontSize(6);
@@ -954,6 +1005,16 @@ export async function generateDdsPdf(meeting: MeetingData): Promise<void> {
               doc.setTextColor(tableHeaderGreen[0], tableHeaderGreen[1], tableHeaderGreen[2]);
               doc.text('✓ Assinatura Registrada', data.cell.x + data.cell.width / 2, data.cell.y + data.cell.height / 2 + 1, { align: 'center' });
             }
+          } else if (attendee.signatureStatus === 'PENDING') {
+            const cx = data.cell.x + data.cell.width / 2;
+            const cy = data.cell.y + data.cell.height / 2;
+            doc.setTextColor(180, 83, 9);
+            doc.setFontSize(6.5);
+            doc.setFont('helvetica', 'bold');
+            doc.text('PENDENTE', cx, cy - 0.5, { align: 'center' });
+            doc.setFontSize(5.2);
+            doc.setFont('helvetica', 'normal');
+            doc.text('Assinou só a versão anterior', cx, cy + 2.4, { align: 'center' });
           } else {
             doc.setFontSize(6);
             doc.setFont('helvetica', 'normal');
@@ -1622,7 +1683,7 @@ export async function generateDdsPdf(meeting: MeetingData): Promise<void> {
     doc.setFont('helvetica', 'normal');
     doc.setTextColor(textMuted[0], textMuted[1], textMuted[2]);
     doc.text('Documento de registro e evidência de SST', 14, footY);
-    doc.text('Emitido digitalmente pela plataforma DDS ON', 14, footY + 3.5);
+    doc.text(`Emitido digitalmente pela plataforma DDS ON${rect ? `   •   RETIFICADA - REV. ${rect.revision}` : ''}`, 14, footY + 3.5);
     doc.text(`ID Único: ${ddsIdDisplay}   •   Integridade (SHA-256): ${displayHash}`, 14, footY + 7);
     
     doc.text(`Página ${i} de ${pageCount}`, pageWidth - 14, footY, { align: 'right' });
@@ -1639,7 +1700,7 @@ export async function generateDdsPdf(meeting: MeetingData): Promise<void> {
   }
 
   const cleanTopic = (meeting.topic || 'DDS').replace(/[^a-zA-Z0-9]/g, '_');
-  const fileName = `Relatorio_Auditoria_DDS_ON_${cleanTopic}_${new Date().toISOString().slice(0, 10)}.pdf`;
+  const fileName = `Relatorio_Auditoria_DDS_ON_${cleanTopic}_${rect ? `RETIFICADA_REV${rect.revision}_` : ''}${new Date().toISOString().slice(0, 10)}.pdf`;
 
   // =========================================================================
   // CONSOLIDAÇÃO VETORIAL DOS PDFs ANEXADOS USANDO PDF-LIB

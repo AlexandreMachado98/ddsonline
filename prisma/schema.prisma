@@ -140,6 +140,7 @@ model Attendance {
   quizProofHash String?
   feedback      DdsFeedback?
   noticeAck     DdsNoticeAcknowledgment?
+  reconfirmations MeetingReconfirmation[]
 
   @@index([meetingId, createdAt])
 }
@@ -716,9 +717,28 @@ model MeetingEditLog {
   changes   Json
   /// Cópia da lista antes desta edição (a do 1º registro é a original).
   snapshot  Json?
+  /// Motivo da retificação (nulo nas edições antigas).
+  reason    String?
+  /// Link público em que os participantes confirmam esta versão.
+  confirmToken String? @unique
   createdAt DateTime @default(now())
+  reconfirmations MeetingReconfirmation[]
 
   @@index([meetingId, createdAt])
+}
+
+/// Nova assinatura de um participante para uma versão retificada da lista.
+model MeetingReconfirmation {
+  id           String         @id @default(uuid())
+  editLogId    String
+  editLog      MeetingEditLog @relation(fields: [editLogId], references: [id], onDelete: Cascade)
+  attendanceId String
+  attendance   Attendance     @relation(fields: [attendanceId], references: [id], onDelete: Cascade)
+  signature    String
+  createdAt    DateTime       @default(now())
+
+  @@unique([editLogId, attendanceId])
+  @@index([attendanceId])
 }
 
 // Assinatura do responsável guardada no perfil: sai automaticamente na declaração da

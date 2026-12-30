@@ -2,6 +2,8 @@
 import { NextResponse } from 'next/server';
 import { MAX_LIVE_ROOMS, manualRoomsOnly } from '@/lib/liveRooms';
 import { withNoticeAck } from '@/lib/noticeAck';
+import { applyRectification } from '@/lib/rectification';
+import { loadRectifications } from '@/lib/rectificationServer';
 import { signatureForMeeting } from '@/lib/userSignature';
 import prisma from '@/lib/prisma';
 import { getAuthenticatedUser, logSecurityEvent } from '@/lib/auth';
@@ -12,6 +14,7 @@ import { DDS_RETENTION_HOURS, purgeExpiredSelfiesThrottled, purgeMeetingOperatio
 import { companyIdForMeeting } from '@/lib/collaborators';
 import { companyRequiresSelfie, meetingSelfieOverrides, requireSelfieByCompany, setMeetingSelfie } from '@/lib/selfiePolicy';
 import { validateBase64Image, validateAttachment } from '@/lib/fileValidation';
+import { changesSignedContent } from '@/lib/signedContent';
 
 export const dynamic = 'force-dynamic';
 
@@ -179,11 +182,24 @@ export async function GET(req: Request) {
 
         const fixationSurvey = await meetingSurveyEnabled(meeting.id, meeting.classification);
         // Comunicado: marca as assinaturas que vieram da ciência antes de um tema do DDS Semanal.
-        const attendees = await withNoticeAck(meeting.attendees);
+        // Lista retificada: só saem as assinaturas que valem para a versão atual.
+        let history: Awaited<ReturnType<typeof loadRectifications>>;
+        try {
+          history = await loadRectifications(meeting.id);
+        } catch (historyError) {
+          console.error('Histórico de retificações indisponível:', historyError instanceof Error ? historyError.name : 'erro');
+          return NextResponse.json({ success: false, code: 'RECTIFICATION_UNAVAILABLE', error: 'Não foi possível consultar o histórico de retificações. Tente de novo em instantes.' }, { status: 503 });
+        }
+        const resolved = applyRectification(await withNoticeAck(meeting.attendees), history.edits, history.confirmations);
+        const attendees = resolved.attendees;
+        const rectification = resolved.rectification ? { ...resolved.rectification, originalHash: history.originalHash } : null;
+        const lastEdit = history.edits[history.edits.length - 1];
         // Assinatura automática do responsável na declaração do PDF (só nesta ata completa, que é restrita).
-        const organizerSignature = await signatureForMeeting(meeting, meeting.organizer?.name);
+        // Se outra pessoa retificou, a assinatura do organizador não é aplicada ao conteúdo novo.
+        const organizerSignature = !lastEdit || lastEdit.userId === meeting.organizerId
+          ? await signatureForMeeting(meeting, meeting.organizer?.name) : null;
         const organizer = meeting.organizer ? { ...meeting.organizer, ...(organizerSignature ? { signature: organizerSignature } : {}) } : meeting.organizer;
-        return NextResponse.json({ success: true, meeting: { ...meeting, organizer, attendees, feedbackSummary, fixationSurvey } });
+        return NextResponse.json({ success: true, meeting: { ...meeting, organizer, attendees, rectification, feedbackSummary, fixationSurvey } });
       }
 
       // Projeção ultraleve para participantes (QR Code / tela do colaborador):
@@ -826,6 +842,25 @@ export async function PUT(req: Request) {
         success: false,
         error: 'Finalize a coleta complementar antes de editar os dados da reunião.'
       }, { status: 409 });
+    }
+
+    // Lista fechada e assinada: tema, conteúdo, datas e anexos só mudam pela retificação,
+    // que guarda a original e pede nova assinatura. Foto da equipe continua livre.
+    if (existingMeeting.status === 'ENDED') {
+      const signed = await prisma.meeting.findUnique({
+        where: { id: meetingId },
+        select: {
+          createdAt: true, endedAt: true, instructorName: true, classification: true, objective: true, programmaticContent: true,
+          attachments: { orderBy: { order: 'asc' }, select: { id: true, fileName: true, displayName: true, description: true, fileData: Array.isArray(attachments) } },
+          _count: { select: { attendees: true } }
+        }
+      });
+      if (signed && signed._count.attendees > 0 && changesSignedContent(signed, body)) {
+        return NextResponse.json({
+          success: false, code: 'RECTIFICATION_REQUIRED',
+          error: 'Esta lista já foi assinada e encerrada. Para mudar os dados, use Configurações → Retificar lista de presença.'
+        }, { status: 409 });
+      }
     }
 
     const updateData: any = {};

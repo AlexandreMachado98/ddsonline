@@ -9,8 +9,8 @@ const tools = [
   {
     href: '/admin/configuracoes/editor-de-listas',
     icon: FilePenLine,
-    title: 'Editor de listas de presença',
-    text: 'Abra uma lista já preenchida e corrija o tema, o local, as datas, o objetivo, o conteúdo da apresentação e os anexos. As assinaturas ficam como estão e cada edição fica no histórico.'
+    title: 'Retificar lista de presença',
+    text: 'Corrija o tema, o conteúdo, as datas ou os anexos de uma lista já assinada. A original fica guardada, o motivo entra no histórico e os participantes assinam a nova versão por um link.'
   }
 ];
 

@@ -13,6 +13,7 @@ import {
 import Link from 'next/link';
 import { useSearchParams, useRouter } from 'next/navigation';
 import { generateDdsPdf, generateConsolidatedDdsPdf } from '@/lib/pdfGenerator';
+import RectificationNotice from '@/components/RectificationNotice';
 import GroupPhotoCapture, { parseGroupPhotos, serializeGroupPhotos } from '@/components/GroupPhotoCapture';
 import DdsConferenceRoom from '@/components/DdsConferenceRoom';
 import AttachmentManager, { DdsAttachment } from '@/components/AttachmentManager';
@@ -558,9 +559,8 @@ function AdminPanelContent() {
       if (activeMeeting.id) {
         const res = await fetch(`/api/reuniao?id=${activeMeeting.id}&full=true`);
         const data = await res.json();
-        if (data.success && data.meeting) {
-          fullMeeting = data.meeting;
-        }
+        if (!data.success || !data.meeting) throw new Error(data.error || 'Ata completa indisponível.');
+        fullMeeting = data.meeting;
       }
       showToast('Gerando Ata Oficial em PDF consolidado com evidências...', 'info');
       await generateDdsPdf({
@@ -577,6 +577,7 @@ function AdminPanelContent() {
         createdAt: fullMeeting.createdAt,
         attendees: fullMeeting.attendees,
         feedbackSummary: fullMeeting.feedbackSummary,
+        rectification: fullMeeting.rectification,
         attachments: fullMeeting.attachments || newAttachments || []
       });
       showToast('Ata em PDF gerada com sucesso!', 'success');
@@ -595,15 +596,11 @@ function AdminPanelContent() {
     try {
       let fullMeeting = meeting;
       if (meeting.id) {
-        try {
-          const res = await fetch(`/api/reuniao?id=${meeting.id}&full=true`);
-          const data = await res.json();
-          if (data.success && data.meeting) {
-            fullMeeting = data.meeting;
-          }
-        } catch (fetchErr) {
-          console.warn('Falha ao buscar ata completa do servidor, usando dados locais:', fetchErr);
-        }
+        // Sem a ata completa não dá para saber se a lista foi retificada: não gera o PDF.
+        const res = await fetch(`/api/reuniao?id=${meeting.id}&full=true`);
+        const data = await res.json().catch(() => ({}));
+        if (!data.success || !data.meeting) throw new Error(data.error || 'Ata completa indisponível.');
+        fullMeeting = data.meeting;
       }
       showToast('Gerando Ata Oficial em PDF com evidências...', 'info');
       await generateDdsPdf({
@@ -620,6 +617,7 @@ function AdminPanelContent() {
         createdAt: fullMeeting.createdAt,
         attendees: fullMeeting.attendees,
         feedbackSummary: fullMeeting.feedbackSummary,
+        rectification: fullMeeting.rectification,
         attachments: fullMeeting.attachments || []
       });
       showToast('Ata em PDF gerada com sucesso!', 'success');
@@ -643,11 +641,11 @@ function AdminPanelContent() {
           attachments: full.attachments || (activeMeeting && activeMeeting.id === full.id ? (activeMeeting.attachments || newAttachments) : []) || []
         });
       } else {
-        setPreviewMeeting(meeting);
+        showToast(data.error || 'Não foi possível abrir a prévia.', 'error');
       }
     } catch (e) {
       console.error("Erro ao abrir prévia:", e);
-      setPreviewMeeting(meeting);
+      showToast('Não foi possível abrir a prévia. Tente de novo.', 'error');
     }
   };
 
@@ -846,6 +844,7 @@ function AdminPanelContent() {
             createdAt: finalMeeting.createdAt,
             attendees: finalMeeting.attendees || [],
             feedbackSummary: finalMeeting.feedbackSummary,
+            rectification: finalMeeting.rectification,
             attachments: finalMeeting.attachments || []
           });
           showToast('DDS encerrado. PDF da ata baixado automaticamente.', 'success');
@@ -924,6 +923,7 @@ function AdminPanelContent() {
               </div>
               
               <form onSubmit={handleSaveEditMeeting} className="space-y-4">
+                <RectificationNotice meeting={editingMeeting} />
 
                 <div>
                   <label className="block text-[11px] font-bold text-slate-300 uppercase tracking-wider mb-1">Tipo de Conteúdo</label>
@@ -1399,7 +1399,8 @@ function AdminPanelContent() {
               groupPhoto: previewMeeting.groupPhoto,
               createdAt: previewMeeting.createdAt,
               attendees: previewMeeting.attendees || [],
-              attachments: previewMeeting.attachments || []
+              attachments: previewMeeting.attachments || [],
+              rectification: previewMeeting.rectification
             }}
             onClose={() => setPreviewMeeting(null)}
             onDownloadPdf={() => handleDownloadActivePdf()}
@@ -1512,6 +1513,7 @@ function AdminPanelContent() {
             </div>
             
             <form onSubmit={handleSaveEditMeeting} className="space-y-3.5">
+              <RectificationNotice meeting={editingMeeting} />
               <div>
                 <label className="block text-xs font-bold text-slate-700 uppercase tracking-wider mb-1">Tipo de Conteúdo</label>
                 <select
@@ -2181,7 +2183,8 @@ function AdminPanelContent() {
             groupPhoto: previewMeeting.groupPhoto,
             createdAt: previewMeeting.createdAt,
             attendees: previewMeeting.attendees || [],
-            attachments: previewMeeting.attachments || []
+            attachments: previewMeeting.attachments || [],
+            rectification: previewMeeting.rectification
           }}
           onClose={() => setPreviewMeeting(null)}
           onDownloadPdf={() => handleDownloadHistoryPdf(previewMeeting)}
