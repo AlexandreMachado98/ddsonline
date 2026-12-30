@@ -156,7 +156,7 @@ export default function DdsReportPreviewModal({
               </span>
             </div>
             <p className="text-[10px] sm:text-[11px] text-slate-400 truncate">
-              📍 {meeting.farm} • {dateStr} • <strong className="text-emerald-400">{attendeesList.length} presentes</strong>
+              {meeting.farm ? <>📍 {meeting.farm} • </> : null}{dateStr} • <strong className="text-emerald-400">{attendeesList.length} presentes</strong>
             </p>
           </div>
         </div>
@@ -347,7 +347,7 @@ export default function DdsReportPreviewModal({
               </div>
               <div>
                 <span className="text-[9px] font-bold uppercase tracking-wider text-slate-500 block">Local / Unidade</span>
-                <p className="font-bold text-slate-900 mt-0.5 text-[11px] sm:text-xs">{meeting.farm || 'Não informado'}</p>
+                <p className="font-bold text-slate-900 mt-0.5 text-[11px] sm:text-xs">{meeting.farm || '—'}</p>
               </div>
               <div>
                 <span className="text-[9px] font-bold uppercase tracking-wider text-slate-500 block">Modalidade</span>
@@ -579,7 +579,7 @@ export default function DdsReportPreviewModal({
                 </div>
                 <div style={{ backgroundColor: lightGreenBg }} className="p-3 rounded-xl border border-emerald-900/10">
                   <span className="text-[9px] font-bold uppercase text-slate-600 block">Local / Unidade</span>
-                  <p className="text-xs font-bold text-slate-900 mt-0.5">{meeting.farm}</p>
+                  <p className="text-xs font-bold text-slate-900 mt-0.5">{meeting.farm || '—'}</p>
                 </div>
                 <div style={{ backgroundColor: lightGreenBg }} className="p-3 rounded-xl border border-emerald-900/10">
                   <span className="text-[9px] font-bold uppercase text-slate-600 block">Instrutor / Responsável Técnico</span>
